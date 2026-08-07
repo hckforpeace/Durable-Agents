@@ -27,10 +27,17 @@ Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+, PostgreSQL 18, and
 ## Running it
 
 ```
-temporal server start-dev        # Temporal + Web UI on :8233
+make install                     # backend and frontend dependencies
+cp backend/.env.example backend/.env
+```
+
+Then one process per terminal:
+
+```
+make temporal                    # Temporal + Web UI on :8233
 make worker                      # workflows and activities
 make api                         # FastAPI on :8000
 make frontend                    # Vite on :5173
 ```
 
-Everything runs natively — no containers needed for development.
+Everything runs natively — no containers needed for development. `make check` runs lint and tests.

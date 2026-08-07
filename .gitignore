@@ -19,7 +19,8 @@ dist/
 !.env.example
 
 # Runtime
-sandbox/
+sandbox/*
+!sandbox/.gitkeep
 *.log
 
 # Local planning notes, never tracked

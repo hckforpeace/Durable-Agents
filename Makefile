@@ -1,0 +1,32 @@
+.PHONY: install temporal worker api frontend test lint fmt check
+
+install:
+	cd backend && uv sync
+	cd frontend && npm install
+
+temporal:
+	temporal server start-dev
+
+worker:
+	cd backend && uv run python -m app.temporal.worker
+
+api:
+	cd backend && uv run uvicorn app.main:app --reload --port 8000
+
+frontend:
+	cd frontend && npm run dev
+
+test:
+	cd backend && uv run pytest
+
+test-all:
+	cd backend && uv run pytest -m ""
+
+lint:
+	cd backend && uv run ruff check . && uv run mypy app
+	cd frontend && npx tsc --noEmit
+
+fmt:
+	cd backend && uv run ruff format . && uv run ruff check --fix .
+
+check: lint test
