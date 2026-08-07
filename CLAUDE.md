@@ -39,11 +39,17 @@ chore(backend): configure ruff, mypy, pytest
 ### Flow
 
 1. Branch off `main` for the step.
-2. Commit as you go, small and working.
-3. Merge into `main` when the step's exit criterion in PLAN.md is met.
-4. Delete the branch. Next step branches off the updated `main`.
+2. Write the code for one commit's worth of work.
+3. **Stop and wait for Pierre to review it. Never commit before he gives the go-ahead.**
+4. Commit once approved, then repeat from 2.
+5. Merge into `main` when the step's exit criterion in PLAN.md is met.
+6. Delete the branch. Next step branches off the updated `main`.
 
 One step in flight at a time. Never stack a new feature on an unmerged branch.
+
+**Review gate:** every commit is reviewed before it exists. Write the changes, summarise what
+changed and why, then stop. Do not run `git commit`, `git merge` or `git push` on your own
+initiative.
 
 ## Code style
 
