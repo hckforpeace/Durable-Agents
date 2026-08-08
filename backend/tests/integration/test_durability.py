@@ -1,0 +1,274 @@
+import asyncio
+import contextlib
+import uuid
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from temporalio.client import Client, WorkflowHandle
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Replayer, Worker
+
+from app.domain.types import (
+    HarnessSpec,
+    Message,
+    ModelResponse,
+    StepSpec,
+    ToolCall,
+    ToolResult,
+    ToolSchema,
+)
+from app.llm.scripted import ScriptedModel
+from app.mcp.fake import FakeToolRegistry
+from app.temporal.activities import Activities
+from app.temporal.io import RunInput
+from app.temporal.workflows import HarnessWorkflow
+
+pytestmark = pytest.mark.integration
+
+# These tests kill a worker mid-run and start another, then assert what did and did not run a
+# second time. Real time, not the time-skipping environment: with no worker polling, a skipped
+# clock would race past the activities' start_to_close timeouts and fail them spuriously.
+#
+# Both the model and the tool registry are gated, so the test can stop a worker at an exact point
+# instead of racing a poll loop. Their call logs live on the instance and are handed to both
+# workers, which is what makes "was this re-executed?" answerable at all.
+
+WRITE_FILE = ToolSchema(
+    name="write_file",
+    description="Write content to a file",
+    input_schema={"type": "object", "properties": {"path": {"type": "string"}}},
+)
+
+
+@dataclass
+class GatedModel:
+    inner: ScriptedModel
+    block_at_call: int = 0  # 1-based; 0 disables the gate
+    reached: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+
+    @property
+    def call_count(self) -> int:
+        return self.inner.call_count
+
+    async def complete(
+        self, messages: list[Message], tools: list[dict[str, Any]], model: str | None = None
+    ) -> ModelResponse:
+        if self.inner.call_count + 1 == self.block_at_call:
+            self.reached.set()
+            await self.release.wait()
+        return await self.inner.complete(messages, tools, model)
+
+
+@dataclass
+class GatedTools:
+    inner: FakeToolRegistry
+    block_at_call: int = 0
+    reached: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def count(self, tool: str) -> int:
+        return self.inner.count(tool)
+
+    async def list_tools(self, servers: list[str]) -> dict[str, list[ToolSchema]]:
+        return await self.inner.list_tools(servers)
+
+    async def call(
+        self, server: str, tool: str, arguments: dict[str, Any], call_id: str
+    ) -> ToolResult:
+        # Records the invocation first, then blocks. That ordering is the point: the side effect
+        # has happened when the worker dies, but Temporal never learns the result.
+        result = await self.inner.call(server, tool, arguments, call_id)
+        if len(self.inner.invocations) == self.block_at_call:
+            self.reached.set()
+            await self.release.wait()
+        return result
+
+
+def make_worker(client: Client, queue: str, model: Any, tools: Any) -> Worker:
+    activities = Activities(model=model, tools=tools)
+    return Worker(
+        client,
+        task_queue=queue,
+        workflows=[HarnessWorkflow],
+        activities=[activities.list_tools, activities.call_model, activities.call_tool],
+    )
+
+
+async def crash(worker_task: asyncio.Task) -> None:
+    # Cancelling the run task rather than calling shutdown(): a graceful shutdown waits for
+    # in-flight activities to finish, which is not a crash.
+    worker_task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await worker_task
+
+
+async def wait_for(event: asyncio.Event, what: str, timeout: float = 20.0) -> None:
+    try:
+        await asyncio.wait_for(event.wait(), timeout)
+    except TimeoutError:
+        raise AssertionError(f"timed out waiting for {what}") from None
+
+
+async def start_run(client: Client, queue: str, spec: HarnessSpec) -> WorkflowHandle:
+    return await client.start_workflow(
+        HarnessWorkflow.run,
+        RunInput(run_id=str(uuid.uuid4()), spec=spec),
+        id=f"run-{uuid.uuid4()}",
+        task_queue=queue,
+    )
+
+
+THREE_STEPS = HarnessSpec(
+    name="three-step",
+    steps=[
+        StepSpec(position=0, instructions="One."),
+        StepSpec(position=1, instructions="Two."),
+        StepSpec(position=2, instructions="Three."),
+    ],
+)
+
+
+async def test_completed_model_calls_are_not_re_executed_after_a_crash():
+    model = GatedModel(
+        inner=ScriptedModel(
+            script=[
+                ModelResponse(content="did one"),
+                ModelResponse(content="did two"),
+                ModelResponse(content="did three"),
+            ]
+        ),
+        block_at_call=3,
+    )
+    tools = FakeToolRegistry()
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        first = asyncio.create_task(make_worker(env.client, queue, model, tools).run())
+        handle = await start_run(env.client, queue, THREE_STEPS)
+
+        await wait_for(model.reached, "the third model call")
+        assert model.call_count == 2, "steps one and two should have completed"
+        await crash(first)
+
+        model.release.set()
+        second = asyncio.create_task(make_worker(env.client, queue, model, tools).run())
+        result = await asyncio.wait_for(handle.result(), 30)
+        await crash(second)
+
+    # The whole point. Three calls total, not six: the first two were replayed from the event
+    # history rather than re-executed, even though a different worker finished the run.
+    assert model.call_count == 3
+    assert result.final_summary == "did three"
+    assert [s.summary for s in result.steps] == ["did one", "did two", "did three"]
+
+
+async def test_a_completed_tool_side_effect_is_not_repeated_after_a_crash():
+    call = ToolCall(id="c1", name="filesystem__write_file", arguments={"path": "report.md"})
+    model = GatedModel(
+        inner=ScriptedModel(
+            script=[
+                ModelResponse(tool_calls=[call]),
+                ModelResponse(content="wrote it"),
+            ]
+        ),
+        block_at_call=2,
+    )
+    tools = FakeToolRegistry(schemas={"filesystem": [WRITE_FILE]})
+    spec = HarnessSpec(
+        name="writer",
+        steps=[StepSpec(position=0, instructions="Write.", tool_servers=["filesystem"])],
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        first = asyncio.create_task(make_worker(env.client, queue, model, tools).run())
+        handle = await start_run(env.client, queue, spec)
+
+        await wait_for(model.reached, "the model call after the tool ran")
+        assert tools.count("write_file") == 1
+        await crash(first)
+
+        model.release.set()
+        second = asyncio.create_task(make_worker(env.client, queue, model, tools).run())
+        result = await asyncio.wait_for(handle.result(), 30)
+        await crash(second)
+
+    # The file was written once, by a worker that no longer exists, and the replacement worker
+    # did not write it again — the result came back from the event history.
+    assert tools.count("write_file") == 1
+    assert result.final_summary == "wrote it"
+
+
+async def test_a_tool_interrupted_mid_call_runs_again_which_is_at_least_once():
+    call = ToolCall(id="c1", name="filesystem__write_file", arguments={"path": "report.md"})
+    model = ScriptedModel(
+        script=[ModelResponse(tool_calls=[call]), ModelResponse(content="wrote it")]
+    )
+    tools = GatedTools(
+        inner=FakeToolRegistry(schemas={"filesystem": [WRITE_FILE]}), block_at_call=1
+    )
+    spec = HarnessSpec(
+        name="writer",
+        steps=[StepSpec(position=0, instructions="Write.", tool_servers=["filesystem"])],
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        first = asyncio.create_task(make_worker(env.client, queue, model, tools).run())
+        handle = await start_run(env.client, queue, spec)
+
+        await wait_for(tools.reached, "the tool call to start")
+        assert tools.count("write_file") == 1
+        await crash(first)
+
+        tools.release.set()
+        second = asyncio.create_task(make_worker(env.client, queue, model, tools).run())
+        result = await asyncio.wait_for(handle.result(), 30)
+        await crash(second)
+
+    # Documents the guarantee honestly: the write happened, then the worker died before Temporal
+    # recorded the result, so the activity is retried and the write happens a SECOND time.
+    # Temporal is at-least-once, not exactly-once. Making this two rather than one is what
+    # idempotency keys are for — see the run_projection and idempotency build steps.
+    assert tools.count("write_file") == 2
+    assert result.final_summary == "wrote it"
+
+
+async def test_recorded_history_replays_against_the_workflow_without_diverging():
+    model = ScriptedModel(
+        script=[
+            ModelResponse(content="did one"),
+            ModelResponse(content="did two"),
+            ModelResponse(content="did three"),
+        ]
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        async with make_worker(env.client, queue, model, FakeToolRegistry()):
+            handle = await start_run(env.client, queue, THREE_STEPS)
+            await asyncio.wait_for(handle.result(), 30)
+        history = await handle.fetch_history()
+
+    # Catches non-determinism the crash tests cannot: replaying a real history against the
+    # current workflow code fails if the code would now take a different path. This is the check
+    # to run before deploying a workflow change while runs are still in flight.
+    await Replayer(workflows=[HarnessWorkflow]).replay_workflow(history)
+
+
+async def test_the_gate_itself_actually_blocks():
+    # Guards the other tests: if the gate silently let calls through, they would pass by
+    # accident and prove nothing.
+    model = GatedModel(inner=ScriptedModel(script=[ModelResponse()]), block_at_call=1)
+    task = asyncio.create_task(model.complete([], []))
+    await wait_for(model.reached, "the gate")
+
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    assert model.call_count == 0
+
+    model.release.set()
+    await asyncio.wait_for(task, 5)
+    assert model.call_count == 1
