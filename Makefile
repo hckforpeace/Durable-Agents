@@ -19,8 +19,17 @@ frontend:
 test:
 	cd backend && uv run pytest
 
+test-int:
+	cd backend && uv run pytest -m integration
+
 test-all:
 	cd backend && uv run pytest -m ""
+
+migrate:
+	cd backend && uv run alembic upgrade head
+
+revision:
+	cd backend && uv run alembic revision --autogenerate -m "$(m)"
 
 lint:
 	cd backend && uv run ruff check . && uv run mypy app
