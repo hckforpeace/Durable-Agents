@@ -1,5 +1,7 @@
 # Durable Agents
 
+[![CI](https://github.com/hckforpeace/Durable-Agents/actions/workflows/ci.yml/badge.svg)](https://github.com/hckforpeace/Durable-Agents/actions/workflows/ci.yml)
+
 A durable agent runtime. You write a **harness** in the UI — a name and an ordered list of
 plain-English steps, each with its own allowed tools. Each step runs as a bounded agent loop inside a
 [Temporal](https://temporal.io) workflow, so a run survives crashes: kill the worker mid-flight,
