@@ -79,7 +79,7 @@ class HarnessStep(Base):
     )
     position: Mapped[int] = mapped_column(Integer)
     instructions: Mapped[str] = mapped_column(Text)
-    tools: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+    tool_servers: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
     max_turns: Mapped[int] = mapped_column(Integer, default=10)
 
     harness: Mapped[Harness] = relationship(back_populates="steps")
@@ -117,9 +117,7 @@ class RunStep(Base):
     __table_args__ = (UniqueConstraint("run_id", "position"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    run_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("runs.id", ondelete="CASCADE"), index=True
-    )
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
     position: Mapped[int] = mapped_column(Integer)
     status: Mapped[StepStatus] = mapped_column(String(20), default=StepStatus.PENDING)
     summary: Mapped[str | None] = mapped_column(Text, default=None)

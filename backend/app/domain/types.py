@@ -63,7 +63,7 @@ class ToolResult:
 class StepSpec:
     position: int
     instructions: str
-    tools: list[str] = field(default_factory=list)
+    tool_servers: list[str] = field(default_factory=list)
     max_turns: int = 10
 
 
