@@ -2,11 +2,14 @@ import os
 import uuid
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings
+from app.core.db import get_session
 from app.db.models import Base, Run
+from app.main import app
 
 # A dedicated database, never the dev one: these tests truncate between cases. The schema is built
 # from the models rather than by running the migrations, so a failure here is about the code under
@@ -27,6 +30,19 @@ async def sessions():
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def client(sessions):
+    async def override():
+        async with sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as http:
+        yield http
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture
