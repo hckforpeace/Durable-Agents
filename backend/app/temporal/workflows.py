@@ -27,15 +27,33 @@ RETRY = RetryPolicy(maximum_attempts=3, initial_interval=timedelta(seconds=1))
 
 @workflow.defn
 class HarnessWorkflow:
-    @workflow.run
-    async def run(self, params: RunInput) -> RunOutcome:
-        spec = params.spec
-
+    def __init__(self) -> None:
         # seq is assigned here rather than by the database because workflow state is re-derived
         # identically on every replay. A retried write therefore carries the number it carried the
         # first time, and the projection's unique constraint turns it into a no-op. Reading the
         # next number from Postgres instead would be non-deterministic and would corrupt replay.
         self._seq = 0
+        self._paused = False
+
+    # Pause state lives here rather than in a database column the workflow reads. Signals are
+    # recorded in the event history, so a pause survives a worker crash and replays identically;
+    # a query against Postgres would be non-deterministic and would corrupt replay. The runs table
+    # mirrors this for the UI, but execution follows the signal.
+    @workflow.signal
+    def pause(self) -> None:
+        self._paused = True
+
+    @workflow.signal
+    def resume(self) -> None:
+        self._paused = False
+
+    @workflow.query
+    def is_paused(self) -> bool:
+        return self._paused
+
+    @workflow.run
+    async def run(self, params: RunInput) -> RunOutcome:
+        spec = params.spec
 
         async def emit(kind: str, step_position: int | None = None, **payload: object) -> None:
             self._seq += 1
@@ -77,6 +95,14 @@ class HarnessWorkflow:
             await emit("step.started", step.position, instructions=step.instructions)
 
             while turns < step.max_turns:
+                # A pause takes effect between turns. An activity already in flight is allowed to
+                # finish: an HTTP request to the model cannot be un-sent, and abandoning it would
+                # leave the transcript describing a turn that never completed.
+                if self._paused:
+                    await emit("run.paused", step.position, turn=turns)
+                    await workflow.wait_condition(lambda: not self._paused)
+                    await emit("run.resumed", step.position, turn=turns)
+
                 turns += 1
                 response = await workflow.execute_activity_method(
                     Activities.call_model,
