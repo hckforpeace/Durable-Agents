@@ -4,6 +4,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
+from app.db.fake import FakeEventSink
 from app.domain.types import HarnessSpec, ModelResponse, StepSpec, ToolCall, ToolSchema
 from app.llm.scripted import ScriptedModel
 from app.mcp.fake import FakeToolRegistry
@@ -28,15 +29,24 @@ def one_step(instructions: str = "Do the thing.", servers: list[str] | None = No
 
 
 async def run_workflow(
-    env: WorkflowEnvironment, spec: HarnessSpec, model: ScriptedModel, tools: FakeToolRegistry
+    env: WorkflowEnvironment,
+    spec: HarnessSpec,
+    model: ScriptedModel,
+    tools: FakeToolRegistry,
+    events: FakeEventSink | None = None,
 ):
-    activities = Activities(model=model, tools=tools)
+    activities = Activities(model=model, tools=tools, events=events or FakeEventSink())
     queue = f"test-{uuid.uuid4()}"
     async with Worker(
         env.client,
         task_queue=queue,
         workflows=[HarnessWorkflow],
-        activities=[activities.list_tools, activities.call_model, activities.call_tool],
+        activities=[
+            activities.list_tools,
+            activities.call_model,
+            activities.call_tool,
+            activities.record_event,
+        ],
     ):
         return await env.client.execute_workflow(
             HarnessWorkflow.run,
@@ -153,3 +163,42 @@ async def test_a_failing_tool_is_reported_to_the_model_not_raised():
 
     assert result.final_summary == "recovered"
     assert any("ERROR: disk full" in m.content for m in model.calls[1].messages)
+
+
+async def test_the_timeline_records_every_turn_in_order():
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        model = ScriptedModel(
+            script=[
+                ModelResponse(
+                    tool_calls=[
+                        ToolCall(id="c1", name="filesystem__write_file", arguments={"path": "a.md"})
+                    ]
+                ),
+                ModelResponse(content="wrote the file"),
+            ]
+        )
+        events = FakeEventSink()
+        tools = FakeToolRegistry(schemas={"filesystem": [WRITE_FILE]})
+        await run_workflow(env, one_step(servers=["filesystem"]), model, tools, events)
+
+    assert events.kinds() == [
+        "run.started",
+        "step.started",
+        "model.responded",
+        "tool.called",
+        "model.responded",
+        "step.finished",
+        "run.finished",
+    ]
+    # Gapless and ascending: the UI's `seq > cursor` polling depends on it, and a hole would mean
+    # an event was assigned a number and never written.
+    assert events.seqs() == [1, 2, 3, 4, 5, 6, 7]
+
+    tool_event = events.records[3]
+    assert tool_event.step_position == 0
+    assert tool_event.payload == {
+        "turn": 1,
+        "name": "filesystem__write_file",
+        "arguments": {"path": "a.md"},
+        "is_error": False,
+    }

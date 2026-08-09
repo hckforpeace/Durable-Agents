@@ -42,6 +42,20 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: durable
+          POSTGRES_PASSWORD: changeme
+          POSTGRES_DB: durable_agents_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+asyncpg://durable:changeme@localhost:5432/durable_agents_test
+      DATABASE_URL: postgresql+asyncpg://durable:changeme@localhost:5432/durable_agents_dev
     steps:
       - uses: actions/checkout@v7
 
@@ -67,8 +81,18 @@ jobs:
 
       - run: uv sync --locked
 
-      # Temporal's test environment downloads a server binary on first use; these tests need no
-      # external Temporal and no database.
+      # The test fixtures build the schema from the models, so nothing else would notice a model
+      # that has drifted from the migrations. Upgrading an empty database is that check.
+      - name: migrations build the schema from empty
+        run: |
+          psql "$PSQL_URL" -c 'CREATE DATABASE durable_agents_dev'
+          uv run alembic upgrade head
+        env:
+          PGPASSWORD: changeme
+          PSQL_URL: postgresql://durable@localhost:5432/durable_agents_test
+
+      # Temporal's test environment downloads a server binary on first use; no external Temporal
+      # is needed, but the projection tests do need the Postgres service above.
       - run: uv run pytest -m "" -q
 
   frontend:

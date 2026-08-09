@@ -20,6 +20,15 @@ class CallToolInput:
 
 
 @dataclass
+class RecordEventInput:
+    run_id: str
+    seq: int
+    kind: str
+    step_position: int | None = None
+    payload: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class RunInput:
     run_id: str
     spec: HarnessSpec
