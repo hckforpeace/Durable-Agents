@@ -30,6 +30,7 @@ def to_openai_messages(messages: list[Message]) -> list[dict[str, Any]]:
                             "id": c.id,
                             "type": "function",
                             "function": {"name": c.name, "arguments": json.dumps(c.arguments)},
+                            **({"extra_content": c.provider_meta} if c.provider_meta else {}),
                         }
                         for c in m.tool_calls
                     ],
@@ -37,6 +38,11 @@ def to_openai_messages(messages: list[Message]) -> list[dict[str, Any]]:
             )
         else:
             out.append({"role": str(m.role), "content": m.content})
+
+    # A step with no carry-over opens with nothing but its system prompt. OpenAI accepts that;
+    # Gemini folds system into systemInstruction and then rejects the request for empty contents.
+    if all(m["role"] == "system" for m in out):
+        out.append({"role": "user", "content": "Begin."})
     return out
 
 
@@ -54,7 +60,14 @@ def parse_completion(payload: dict[str, Any]) -> ModelResponse:
             # tool reject it, and the model sees that error and can correct itself.
             log.warning("gemini.bad_tool_arguments", tool=function.get("name"))
             arguments = {}
-        calls.append(ToolCall(id=raw["id"], name=function["name"], arguments=arguments))
+        calls.append(
+            ToolCall(
+                id=raw["id"],
+                name=function["name"],
+                arguments=arguments,
+                provider_meta=raw.get("extra_content") or {},
+            )
+        )
 
     return ModelResponse(
         content=choice.get("content") or "",
