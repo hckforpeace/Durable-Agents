@@ -2,10 +2,11 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import RunEvent
+from app.db.models import Run, RunEvent, RunStatus
 
 
 @dataclass
@@ -36,3 +37,12 @@ class RunProjection:
         )
         async with self.sessions() as session, session.begin():
             await session.execute(stmt)
+            # The run row is part of the same read model, so the terminal transition belongs here
+            # rather than in a second activity. Writing it twice is harmless: the values do not
+            # depend on when it runs, only on the event having happened.
+            if kind == "run.finished":
+                await session.execute(
+                    update(Run)
+                    .where(Run.id == run_id)
+                    .values(status=RunStatus.COMPLETED, ended_at=func.now())
+                )

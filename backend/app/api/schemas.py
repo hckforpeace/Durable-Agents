@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -37,5 +38,22 @@ class HarnessOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     steps: list[StepOut]
+
+    model_config = {"from_attributes": True}
+
+
+class RunLaunchIn(BaseModel):
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunOut(BaseModel):
+    id: uuid.UUID
+    harness_id: uuid.UUID | None
+    workflow_id: str
+    status: str
+    error: str | None
+    created_at: datetime
+    started_at: datetime | None
+    ended_at: datetime | None
 
     model_config = {"from_attributes": True}
