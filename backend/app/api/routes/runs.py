@@ -39,3 +39,18 @@ async def list_run_events(
     limit: Annotated[int, Query(ge=1, le=500)] = 200,
 ) -> list[RunEventOut]:
     return await usecases.list_run_events(session, run_id, after, limit)
+
+
+@router.post("/{run_id}/pause", response_model=RunOut)
+async def pause_run(run_id: uuid.UUID, session: Session, client: Temporal) -> RunOut:
+    return await usecases.control_run(session, client, run_id, "pause")
+
+
+@router.post("/{run_id}/resume", response_model=RunOut)
+async def resume_run(run_id: uuid.UUID, session: Session, client: Temporal) -> RunOut:
+    return await usecases.control_run(session, client, run_id, "resume")
+
+
+@router.post("/{run_id}/cancel", response_model=RunOut)
+async def cancel_run(run_id: uuid.UUID, session: Session, client: Temporal) -> RunOut:
+    return await usecases.control_run(session, client, run_id, "cancel")

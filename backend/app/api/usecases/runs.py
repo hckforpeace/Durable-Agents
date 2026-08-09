@@ -103,3 +103,46 @@ async def list_run_events(
         .limit(limit)
     )
     return [RunEventOut.model_validate(e) for e in rows.scalars()]
+
+
+ACTIVE = {RunStatus.PENDING, RunStatus.RUNNING, RunStatus.PAUSED}
+
+
+async def load_active_run(session: AsyncSession, run_id: uuid.UUID) -> Run:
+    run = await session.get(Run, run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+    if run.status not in ACTIVE:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"the run is already {run.status}")
+    return run
+
+
+# The signal is what actually pauses execution; the status column mirrors it so the UI and the API
+# can read the state without querying Temporal. Signals are recorded in the workflow's history, so
+# a pause outlives a worker crash — the column alone could not do that.
+async def control_run(
+    session: AsyncSession, client: Client, run_id: uuid.UUID, action: str
+) -> RunOut:
+    run = await load_active_run(session, run_id)
+    handle = client.get_workflow_handle(run.workflow_id)
+
+    try:
+        if action == "cancel":
+            await handle.cancel()
+        else:
+            await handle.signal(action)
+    except Exception as exc:
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY, f"could not {action} the run: {exc}"
+        ) from None
+
+    if action == "pause":
+        run.status = RunStatus.PAUSED
+    elif action == "resume":
+        run.status = RunStatus.RUNNING
+    else:
+        run.status = RunStatus.CANCELLED
+        run.ended_at = datetime.now(UTC)
+
+    await session.commit()
+    return RunOut.model_validate(run)
