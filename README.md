@@ -30,6 +30,7 @@ Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+, PostgreSQL 18, and
 
 ```
 make install                     # backend and frontend dependencies
+make test-db                     # create the test database
 cp backend/.env.example backend/.env
 ```
 

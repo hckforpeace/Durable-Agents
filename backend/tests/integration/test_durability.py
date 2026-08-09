@@ -5,11 +5,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from temporalio.client import Client, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
 from app.db.fake import FakeEventSink
+from app.db.models import RunEvent
+from app.db.projection import RunProjection
 from app.domain.types import (
     HarnessSpec,
     Message,
@@ -119,10 +122,12 @@ async def wait_for(event: asyncio.Event, what: str, timeout: float = 20.0) -> No
         raise AssertionError(f"timed out waiting for {what}") from None
 
 
-async def start_run(client: Client, queue: str, spec: HarnessSpec) -> WorkflowHandle:
+async def start_run(
+    client: Client, queue: str, spec: HarnessSpec, run_id: uuid.UUID | None = None
+) -> WorkflowHandle:
     return await client.start_workflow(
         HarnessWorkflow.run,
-        RunInput(run_id=str(uuid.uuid4()), spec=spec),
+        RunInput(run_id=str(run_id or uuid.uuid4()), spec=spec),
         id=f"run-{uuid.uuid4()}",
         task_queue=queue,
     )
@@ -280,3 +285,75 @@ async def test_the_gate_itself_actually_blocks():
     model.release.set()
     await asyncio.wait_for(task, 5)
     assert model.call_count == 1
+
+
+@dataclass
+class GatedProjection:
+    # Writes to Postgres for real, then blocks on a chosen seq so the worker can be killed with
+    # that event's acknowledgement still in flight. Temporal cannot know the row landed, so it
+    # retries the activity — which is exactly the at-least-once case the upsert exists for.
+    inner: RunProjection
+    block_at_seq: int
+    reached: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+    attempts: list[int] = field(default_factory=list)
+
+    async def record(
+        self,
+        run_id: uuid.UUID,
+        seq: int,
+        kind: str,
+        step_position: int | None = None,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
+        await self.inner.record(run_id, seq, kind, step_position, payload)
+        self.attempts.append(seq)
+        if seq == self.block_at_seq and not self.reached.is_set():
+            self.reached.set()
+            await self.release.wait()
+
+
+async def test_an_event_written_twice_after_a_crash_leaves_one_row(sessions, run_id):
+    model = ScriptedModel(
+        script=[ModelResponse(content="did one"), ModelResponse(content="did two")]
+    )
+    tools = FakeToolRegistry()
+    events = GatedProjection(inner=RunProjection(sessions), block_at_seq=3)
+    spec = HarnessSpec(
+        name="two-step",
+        steps=[
+            StepSpec(position=0, instructions="One."),
+            StepSpec(position=1, instructions="Two."),
+        ],
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        first = asyncio.create_task(make_worker(env.client, queue, model, tools, events).run())
+        handle = await start_run(env.client, queue, spec, run_id)
+
+        await wait_for(events.reached, "the third event write")
+        await crash(first)
+
+        events.release.set()
+        second = asyncio.create_task(make_worker(env.client, queue, model, tools, events).run())
+        await asyncio.wait_for(handle.result(), 60)
+        await crash(second)
+
+    # The retry really happened — otherwise this test would prove nothing about idempotency.
+    assert events.attempts.count(3) == 2
+
+    async with sessions() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)
+                )
+            ).scalars()
+        )
+
+    seqs = [r.seq for r in rows]
+    assert seqs == sorted(set(seqs)), "a duplicate event survived into the timeline"
+    assert seqs == list(range(1, len(seqs) + 1)), "the timeline has a gap"
+    assert [r.kind for r in rows][:3] == ["run.started", "step.started", "model.responded"]
+    assert rows[-1].kind == "run.finished"

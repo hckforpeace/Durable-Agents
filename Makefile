@@ -25,6 +25,9 @@ test-int:
 test-all:
 	cd backend && uv run pytest -m ""
 
+test-db:
+	createdb -h localhost -U durable durable_agents_test 2>/dev/null || true
+
 migrate:
 	cd backend && uv run alembic upgrade head
 
