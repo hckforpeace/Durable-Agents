@@ -5,7 +5,7 @@ from temporalio.client import Client
 from temporalio.worker import Worker
 
 from app.core.config import settings
-from app.llm.scripted import ScriptedModel
+from app.llm.gemini import GeminiModel
 from app.mcp.client import McpToolRegistry
 from app.mcp.servers import default_servers
 from app.temporal.activities import Activities
@@ -20,9 +20,7 @@ async def main() -> None:
     tools = McpToolRegistry(default_servers(settings.mcp_sandbox_root))
     await tools.start()
 
-    # ScriptedModel is a placeholder until the Gemini adapter lands; an empty script means any
-    # real run fails on its first model call.
-    activities = Activities(model=ScriptedModel(), tools=tools)
+    activities = Activities(model=GeminiModel(), tools=tools)
 
     try:
         async with Worker(
