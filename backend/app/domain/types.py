@@ -30,6 +30,10 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, Any]
+    # Opaque provider state that has to come back verbatim on the next request. Gemini 3 signs each
+    # tool call with a thought_signature and rejects the follow-up turn if it is missing. The domain
+    # never reads this — it only has to survive the transcript and the activity boundary.
+    provider_meta: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
