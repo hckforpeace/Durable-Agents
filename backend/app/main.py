@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import routes
+from app.api.routes import harnesses, runs
 
 app = FastAPI(title="Durable Agents")
 
@@ -13,8 +13,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(routes.router)
-app.include_router(routes.runs)
+app.include_router(harnesses.router)
+app.include_router(runs.launcher)
+app.include_router(runs.router)
 
 
 @app.get("/health")
