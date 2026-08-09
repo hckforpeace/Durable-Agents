@@ -1,12 +1,12 @@
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 
 from app.api import usecases
-from app.api.schemas import HarnessIn, HarnessOut, RunLaunchIn, RunOut
+from app.api.schemas import HarnessIn, HarnessOut, RunEventOut, RunLaunchIn, RunOut
 from app.core.db import get_session
 from app.core.temporal import get_client
 
@@ -62,3 +62,13 @@ async def list_runs(session: Session) -> list[RunOut]:
 @runs.get("/{run_id}", response_model=RunOut)
 async def get_run(run_id: uuid.UUID, session: Session) -> RunOut:
     return await usecases.get_run(session, run_id)
+
+
+@runs.get("/{run_id}/events", response_model=list[RunEventOut])
+async def list_run_events(
+    run_id: uuid.UUID,
+    session: Session,
+    after: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=500)] = 200,
+) -> list[RunEventOut]:
+    return await usecases.list_run_events(session, run_id, after, limit)

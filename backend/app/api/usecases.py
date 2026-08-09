@@ -8,9 +8,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 
-from app.api.schemas import HarnessIn, HarnessOut, RunLaunchIn, RunOut
+from app.api.schemas import HarnessIn, HarnessOut, RunEventOut, RunLaunchIn, RunOut
 from app.core.config import settings
-from app.db.models import Harness, HarnessStep, Run, RunStatus
+from app.db.models import Harness, HarnessStep, Run, RunEvent, RunStatus
 from app.domain.types import HarnessSpec, StepSpec
 from app.temporal.io import RunInput
 from app.temporal.workflows import HarnessWorkflow
@@ -171,3 +171,19 @@ async def get_run(session: AsyncSession, run_id: uuid.UUID) -> RunOut:
 async def list_runs(session: AsyncSession) -> list[RunOut]:
     rows = await session.execute(select(Run).order_by(Run.created_at.desc()))
     return [RunOut.model_validate(r) for r in rows.scalars()]
+
+
+# The UI polls this with the highest seq it has seen. Because seq is dense and assigned by the
+# workflow, `> after` is both the "what is new" query and the guarantee that nothing is missed:
+# a client that sleeps through fifty events still resumes exactly where it left off.
+async def list_run_events(
+    session: AsyncSession, run_id: uuid.UUID, after: int = 0, limit: int = 200
+) -> list[RunEventOut]:
+    await get_run(session, run_id)
+    rows = await session.execute(
+        select(RunEvent)
+        .where(RunEvent.run_id == run_id, RunEvent.seq > after)
+        .order_by(RunEvent.seq)
+        .limit(limit)
+    )
+    return [RunEventOut.model_validate(e) for e in rows.scalars()]

@@ -57,3 +57,13 @@ class RunOut(BaseModel):
     ended_at: datetime | None
 
     model_config = {"from_attributes": True}
+
+
+class RunEventOut(BaseModel):
+    seq: int
+    kind: str
+    step_position: int | None
+    payload: dict[str, Any]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
