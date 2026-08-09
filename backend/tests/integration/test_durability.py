@@ -9,6 +9,7 @@ from temporalio.client import Client, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
+from app.db.fake import FakeEventSink
 from app.domain.types import (
     HarnessSpec,
     Message,
@@ -86,13 +87,20 @@ class GatedTools:
         return result
 
 
-def make_worker(client: Client, queue: str, model: Any, tools: Any) -> Worker:
-    activities = Activities(model=model, tools=tools)
+def make_worker(
+    client: Client, queue: str, model: Any, tools: Any, events: FakeEventSink | None = None
+) -> Worker:
+    activities = Activities(model=model, tools=tools, events=events or FakeEventSink())
     return Worker(
         client,
         task_queue=queue,
         workflows=[HarnessWorkflow],
-        activities=[activities.list_tools, activities.call_model, activities.call_tool],
+        activities=[
+            activities.list_tools,
+            activities.call_model,
+            activities.call_tool,
+            activities.record_event,
+        ],
     )
 
 
