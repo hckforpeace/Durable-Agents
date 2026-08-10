@@ -2,7 +2,7 @@
 
 install:
 	cd backend && uv sync
-	cd frontend && npm install
+	cd frontend && pnpm install
 
 temporal:
 	temporal server start-dev
@@ -14,7 +14,7 @@ api:
 	cd backend && uv run uvicorn app.main:app --reload --port 8000
 
 frontend:
-	cd frontend && npm run dev
+	cd frontend && pnpm run dev
 
 test:
 	cd backend && uv run pytest

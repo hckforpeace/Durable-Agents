@@ -23,7 +23,8 @@ Early — the runtime is still being built. See [CLAUDE.md](./CLAUDE.md) for wor
 
 ## Requirements
 
-Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+, PostgreSQL 18, and the
+Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+ with [pnpm](https://pnpm.io),
+PostgreSQL 18, and the
 [Temporal CLI](https://docs.temporal.io/cli).
 
 ## Running it
