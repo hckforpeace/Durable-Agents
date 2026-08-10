@@ -104,12 +104,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # The version comes from package.json's packageManager field, so CI and local installs
+      # cannot drift apart.
+      - uses: pnpm/action-setup@v4
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
 
-      - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npm run build
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec tsc --noEmit
+      - run: pnpm run build
