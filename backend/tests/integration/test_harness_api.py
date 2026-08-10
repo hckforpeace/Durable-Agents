@@ -68,3 +68,8 @@ async def test_unknown_ids_are_not_found(client):
     assert (await client.get(f"/harnesses/{missing}")).status_code == 404
     assert (await client.put(f"/harnesses/{missing}", json=PAYLOAD)).status_code == 404
     assert (await client.delete(f"/harnesses/{missing}")).status_code == 404
+
+
+async def test_the_configured_tool_servers_are_listed(client):
+    servers = (await client.get("/tool-servers")).json()
+    assert servers == ["fetch", "filesystem"]
