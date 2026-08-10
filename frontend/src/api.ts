@@ -92,6 +92,8 @@ export const api = {
   deleteHarness: (id: string) =>
     request(`/harnesses/${id}`, z.undefined(), { method: 'DELETE' }),
 
+  listToolServers: () => request('/tool-servers', z.array(z.string())),
+
   listRuns: () => request('/runs', z.array(runSchema)),
   getRun: (id: string) => request(`/runs/${id}`, runSchema),
   launchRun: (harnessId: string, params: Record<string, unknown> = {}) =>

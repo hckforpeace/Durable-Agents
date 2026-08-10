@@ -14,7 +14,15 @@ export default function Harnesses() {
 
   return (
     <section className="space-y-4">
-      <h1 className="text-lg font-medium">Harnesses</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-lg font-medium">Harnesses</h1>
+        <Link
+          to="/harnesses/new"
+          className="rounded-md bg-neutral-100 px-3 py-1.5 text-sm font-medium text-neutral-900"
+        >
+          New harness
+        </Link>
+      </div>
 
       {data.length === 0 ? (
         <Empty title="No harnesses yet" hint="A harness is a name and an ordered list of steps." />
