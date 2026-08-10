@@ -105,8 +105,10 @@ jobs:
       - uses: actions/checkout@v7
 
       # The version comes from package.json's packageManager field, so CI and local installs
-      # cannot drift apart.
+      # cannot drift apart. The path is repo-relative: action inputs ignore working-directory.
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
 
       - uses: actions/setup-node@v7
         with:
