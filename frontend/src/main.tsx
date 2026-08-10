@@ -5,6 +5,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router'
 import Layout from './Layout'
 import './index.css'
 import Harnesses from './pages/Harnesses'
+import HarnessEditor from './pages/HarnessEditor'
 import NotFound from './pages/NotFound'
 import Runs from './pages/Runs'
 
@@ -13,6 +14,8 @@ const router = createBrowserRouter([
     element: <Layout />,
     children: [
       { path: '/', element: <Harnesses /> },
+      { path: '/harnesses/new', element: <HarnessEditor /> },
+      { path: '/harnesses/:harnessId', element: <HarnessEditor /> },
       { path: '/runs', element: <Runs /> },
       { path: '*', element: <NotFound /> },
     ],
