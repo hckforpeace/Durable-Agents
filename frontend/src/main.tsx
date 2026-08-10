@@ -7,6 +7,7 @@ import './index.css'
 import Harnesses from './pages/Harnesses'
 import HarnessEditor from './pages/HarnessEditor'
 import NotFound from './pages/NotFound'
+import RunTimeline from './pages/RunTimeline'
 import Runs from './pages/Runs'
 
 const router = createBrowserRouter([
@@ -17,6 +18,7 @@ const router = createBrowserRouter([
       { path: '/harnesses/new', element: <HarnessEditor /> },
       { path: '/harnesses/:harnessId', element: <HarnessEditor /> },
       { path: '/runs', element: <Runs /> },
+      { path: '/runs/:runId', element: <RunTimeline /> },
       { path: '*', element: <NotFound /> },
     ],
   },
