@@ -1,10 +1,34 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App.tsx'
+import { createBrowserRouter, RouterProvider } from 'react-router'
+import Layout from './Layout'
 import './index.css'
+import Harnesses from './pages/Harnesses'
+import NotFound from './pages/NotFound'
+import Runs from './pages/Runs'
+
+const router = createBrowserRouter([
+  {
+    element: <Layout />,
+    children: [
+      { path: '/', element: <Harnesses /> },
+      { path: '/runs', element: <Runs /> },
+      { path: '*', element: <NotFound /> },
+    ],
+  },
+])
+
+// A run's timeline is polled, so stale data is expected and refetching on every window focus would
+// only add noise. Retrying is left off: a 404 or a 409 from the API is an answer, not a blip.
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+})
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>
   </StrictMode>,
 )
