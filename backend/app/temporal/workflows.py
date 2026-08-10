@@ -128,7 +128,13 @@ class HarnessWorkflow:
                 for call in response.tool_calls:
                     result = await workflow.execute_activity_method(
                         Activities.call_tool,
-                        CallToolInput(call=call),
+                        CallToolInput(
+                            call=call,
+                            run_id=params.run_id,
+                            # Derived from the run, step, turn and the model's own call id, so the
+                            # same logical call computes the same key on every replay and retry.
+                            idempotency_key=f"{params.run_id}:{step.position}:{turns}:{call.id}",
+                        ),
                         start_to_close_timeout=TOOL_TIMEOUT,
                         retry_policy=RETRY,
                     )

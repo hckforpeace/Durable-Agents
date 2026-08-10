@@ -4,7 +4,7 @@ import pytest
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from app.db.fake import FakeEventSink
+from app.db.fake import FakeEventSink, FakeInvocationStore
 from app.domain.types import HarnessSpec, ModelResponse, StepSpec, ToolCall, ToolSchema
 from app.llm.scripted import ScriptedModel
 from app.mcp.fake import FakeToolRegistry
@@ -35,7 +35,12 @@ async def run_workflow(
     tools: FakeToolRegistry,
     events: FakeEventSink | None = None,
 ):
-    activities = Activities(model=model, tools=tools, events=events or FakeEventSink())
+    activities = Activities(
+        model=model,
+        tools=tools,
+        events=events or FakeEventSink(),
+        invocations=FakeInvocationStore(),
+    )
     queue = f"test-{uuid.uuid4()}"
     async with Worker(
         env.client,

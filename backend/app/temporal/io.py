@@ -17,6 +17,8 @@ class CallModelInput:
 @dataclass
 class CallToolInput:
     call: ToolCall
+    run_id: str = ""
+    idempotency_key: str = ""
 
 
 @dataclass

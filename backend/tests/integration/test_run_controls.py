@@ -10,6 +10,7 @@ from temporalio.worker import Worker
 
 from app.core.config import settings
 from app.core.temporal import get_client
+from app.db.fake import FakeInvocationStore
 from app.db.models import RunEvent, RunStatus
 from app.db.projection import RunProjection
 from app.domain.types import Message, ModelResponse
@@ -83,7 +84,12 @@ async def test_a_paused_run_stops_between_turns_and_resumes_where_it_stopped(cli
         ),
         block_at_call=1,
     )
-    activities = Activities(model=model, tools=FakeToolRegistry(), events=RunProjection(sessions))
+    activities = Activities(
+        model=model,
+        tools=FakeToolRegistry(),
+        events=RunProjection(sessions),
+        invocations=FakeInvocationStore(),
+    )
 
     async with await WorkflowEnvironment.start_local() as env:
         app.dependency_overrides[get_client] = lambda: env.client
@@ -137,7 +143,12 @@ async def test_a_cancelled_run_ends_and_cannot_be_controlled_again(client, sessi
         ),
         block_at_call=1,
     )
-    activities = Activities(model=model, tools=FakeToolRegistry(), events=RunProjection(sessions))
+    activities = Activities(
+        model=model,
+        tools=FakeToolRegistry(),
+        events=RunProjection(sessions),
+        invocations=FakeInvocationStore(),
+    )
 
     async with await WorkflowEnvironment.start_local() as env:
         app.dependency_overrides[get_client] = lambda: env.client

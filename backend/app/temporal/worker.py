@@ -6,6 +6,7 @@ from temporalio.worker import Worker
 
 from app.core.config import settings
 from app.core.db import SessionMaker
+from app.db.invocations import ToolInvocationStore
 from app.db.projection import RunProjection
 from app.llm.gemini import GeminiModel
 from app.mcp.client import McpToolRegistry
@@ -22,7 +23,12 @@ async def main() -> None:
     tools = McpToolRegistry(default_servers(settings.mcp_sandbox_root))
     await tools.start()
 
-    activities = Activities(model=GeminiModel(), tools=tools, events=RunProjection(SessionMaker))
+    activities = Activities(
+        model=GeminiModel(),
+        tools=tools,
+        events=RunProjection(SessionMaker),
+        invocations=ToolInvocationStore(SessionMaker),
+    )
 
     try:
         async with Worker(
