@@ -8,6 +8,7 @@ from temporalio.worker import Worker
 
 from app.core.config import settings
 from app.core.temporal import get_client
+from app.db.fake import FakeInvocationStore
 from app.db.models import RunEvent, RunStatus
 from app.db.projection import RunProjection
 from app.domain.types import ModelResponse
@@ -36,7 +37,12 @@ async def test_launching_a_run_starts_the_workflow_and_projects_its_timeline(cli
     model = ScriptedModel(
         script=[ModelResponse(content="did one"), ModelResponse(content="did two")]
     )
-    activities = Activities(model=model, tools=FakeToolRegistry(), events=RunProjection(sessions))
+    activities = Activities(
+        model=model,
+        tools=FakeToolRegistry(),
+        events=RunProjection(sessions),
+        invocations=FakeInvocationStore(),
+    )
 
     async with await WorkflowEnvironment.start_time_skipping() as env:
         app.dependency_overrides[get_client] = lambda: env.client

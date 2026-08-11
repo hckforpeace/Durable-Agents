@@ -2,6 +2,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain.types import ToolResult
+
 # The database-side counterpart to FakeToolRegistry. Durability tests keep one instance across
 # worker restarts and read `records` to prove a resumed run wrote each event once — the same claim
 # the real projection makes with its unique constraint, asserted without a database.
@@ -43,3 +45,16 @@ class FakeEventSink:
                 payload=dict(payload or {}),
             )
         )
+
+
+@dataclass
+class FakeInvocationStore:
+    results: dict[str, ToolResult] = field(default_factory=dict)
+    lookups: list[str] = field(default_factory=list)
+
+    async def lookup(self, key: str) -> ToolResult | None:
+        self.lookups.append(key)
+        return self.results.get(key)
+
+    async def record(self, key: str, run_id: uuid.UUID, name: str, result: ToolResult) -> None:
+        self.results.setdefault(key, result)

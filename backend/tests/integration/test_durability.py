@@ -10,7 +10,8 @@ from temporalio.client import Client, WorkflowHandle
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Replayer, Worker
 
-from app.db.fake import FakeEventSink
+from app.db.fake import FakeEventSink, FakeInvocationStore
+from app.db.invocations import ToolInvocationStore
 from app.db.models import RunEvent
 from app.db.projection import RunProjection
 from app.domain.types import (
@@ -91,9 +92,19 @@ class GatedTools:
 
 
 def make_worker(
-    client: Client, queue: str, model: Any, tools: Any, events: FakeEventSink | None = None
+    client: Client,
+    queue: str,
+    model: Any,
+    tools: Any,
+    events: FakeEventSink | None = None,
+    invocations: Any = None,
 ) -> Worker:
-    activities = Activities(model=model, tools=tools, events=events or FakeEventSink())
+    activities = Activities(
+        model=model,
+        tools=tools,
+        events=events or FakeEventSink(),
+        invocations=invocations or FakeInvocationStore(),
+    )
     return Worker(
         client,
         task_queue=queue,
@@ -243,8 +254,9 @@ async def test_a_tool_interrupted_mid_call_runs_again_which_is_at_least_once():
 
     # Documents the guarantee honestly: the write happened, then the worker died before Temporal
     # recorded the result, so the activity is retried and the write happens a SECOND time.
-    # Temporal is at-least-once, not exactly-once. Making this two rather than one is what
-    # idempotency keys are for — see the run_projection and idempotency build steps.
+    # Temporal is at-least-once, not exactly-once. The crash here lands in the one window an
+    # idempotency key cannot close — before the invocation was recorded. The test below covers
+    # the window it can.
     assert tools.count("write_file") == 2
     assert result.final_summary == "wrote it"
 
@@ -357,3 +369,111 @@ async def test_an_event_written_twice_after_a_crash_leaves_one_row(sessions, run
     assert seqs == list(range(1, len(seqs) + 1)), "the timeline has a gap"
     assert [r.kind for r in rows][:3] == ["run.started", "step.started", "model.responded"]
     assert rows[-1].kind == "run.finished"
+
+
+async def test_a_run_that_outgrows_its_history_continues_as_new_without_redoing_work(
+    sessions, run_id
+):
+    model = ScriptedModel(
+        script=[
+            ModelResponse(content="did one"),
+            ModelResponse(content="did two"),
+            ModelResponse(content="did three"),
+        ]
+    )
+    events = RunProjection(sessions)
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        async with make_worker(env.client, queue, model, FakeToolRegistry(), events):
+            handle = await env.client.start_workflow(
+                HarnessWorkflow.run,
+                # Low enough that every step ends over budget, so the three steps run as three
+                # separate executions instead of one.
+                RunInput(run_id=str(run_id), spec=THREE_STEPS, max_history_events=10),
+                id=f"run-{uuid.uuid4()}",
+                task_queue=queue,
+            )
+            first_execution = handle.first_execution_run_id
+            result = await asyncio.wait_for(handle.result(), 60)
+            described = await handle.describe()
+
+    # A fresh history was started mid-run, which is the whole point, and the workflow id the API
+    # holds still resolves to it — signals and queries keep working across the boundary.
+    assert described.run_id != first_execution
+
+    # Each step ran exactly once. Nothing was re-executed to rebuild the state the new execution
+    # started from, because that state was handed over rather than replayed.
+    assert model.call_count == 3
+    assert [s.summary for s in result.steps] == ["did one", "did two", "did three"]
+    assert result.final_summary == "did three"
+
+    async with sessions() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)
+                )
+            ).scalars()
+        )
+
+    # One continuous timeline across three histories: seq keeps counting, so the UI sees a single
+    # run and never a duplicate or a gap.
+    assert [r.seq for r in rows] == list(range(1, len(rows) + 1))
+    assert [r.kind for r in rows].count("run.started") == 1
+    assert [r.kind for r in rows].count("run.continued") == 2
+    assert rows[-1].kind == "run.finished"
+
+
+@dataclass
+class GatedInvocations:
+    # Records the invocation for real, then blocks. The crash therefore lands after the tool ran
+    # AND after that fact was durably written — the window an idempotency key exists to close.
+    inner: ToolInvocationStore
+    reached: asyncio.Event = field(default_factory=asyncio.Event)
+    release: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def lookup(self, key: str) -> ToolResult | None:
+        return await self.inner.lookup(key)
+
+    async def record(self, key: str, run_id: uuid.UUID, name: str, result: ToolResult) -> None:
+        await self.inner.record(key, run_id, name, result)
+        if not self.reached.is_set():
+            self.reached.set()
+            await self.release.wait()
+
+
+async def test_an_idempotency_key_suppresses_a_tool_call_repeated_after_a_crash(sessions, run_id):
+    call = ToolCall(id="c1", name="filesystem__write_file", arguments={"path": "report.md"})
+    model = ScriptedModel(
+        script=[ModelResponse(tool_calls=[call]), ModelResponse(content="wrote it")]
+    )
+    tools = FakeToolRegistry(schemas={"filesystem": [WRITE_FILE]})
+    invocations = GatedInvocations(inner=ToolInvocationStore(sessions))
+    spec = HarnessSpec(
+        name="writer",
+        steps=[StepSpec(position=0, instructions="Write.", tool_servers=["filesystem"])],
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        first = asyncio.create_task(
+            make_worker(env.client, queue, model, tools, invocations=invocations).run()
+        )
+        handle = await start_run(env.client, queue, spec, run_id)
+
+        await wait_for(invocations.reached, "the invocation to be recorded")
+        assert tools.count("write_file") == 1
+        await crash(first)
+
+        invocations.release.set()
+        second = asyncio.create_task(
+            make_worker(env.client, queue, model, tools, invocations=invocations).run()
+        )
+        result = await asyncio.wait_for(handle.result(), 60)
+        await crash(second)
+
+    # The activity ran twice — Temporal never learned the first attempt succeeded — but the second
+    # attempt found the recorded invocation and returned it instead of writing the file again.
+    assert tools.count("write_file") == 1
+    assert result.final_summary == "wrote it"
