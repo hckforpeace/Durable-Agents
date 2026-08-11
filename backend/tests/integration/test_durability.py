@@ -371,6 +371,60 @@ async def test_an_event_written_twice_after_a_crash_leaves_one_row(sessions, run
     assert rows[-1].kind == "run.finished"
 
 
+async def test_a_run_that_outgrows_its_history_continues_as_new_without_redoing_work(
+    sessions, run_id
+):
+    model = ScriptedModel(
+        script=[
+            ModelResponse(content="did one"),
+            ModelResponse(content="did two"),
+            ModelResponse(content="did three"),
+        ]
+    )
+    events = RunProjection(sessions)
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        async with make_worker(env.client, queue, model, FakeToolRegistry(), events):
+            handle = await env.client.start_workflow(
+                HarnessWorkflow.run,
+                # Low enough that every step ends over budget, so the three steps run as three
+                # separate executions instead of one.
+                RunInput(run_id=str(run_id), spec=THREE_STEPS, max_history_events=10),
+                id=f"run-{uuid.uuid4()}",
+                task_queue=queue,
+            )
+            first_execution = handle.first_execution_run_id
+            result = await asyncio.wait_for(handle.result(), 60)
+            described = await handle.describe()
+
+    # A fresh history was started mid-run, which is the whole point, and the workflow id the API
+    # holds still resolves to it — signals and queries keep working across the boundary.
+    assert described.run_id != first_execution
+
+    # Each step ran exactly once. Nothing was re-executed to rebuild the state the new execution
+    # started from, because that state was handed over rather than replayed.
+    assert model.call_count == 3
+    assert [s.summary for s in result.steps] == ["did one", "did two", "did three"]
+    assert result.final_summary == "did three"
+
+    async with sessions() as session:
+        rows = list(
+            (
+                await session.execute(
+                    select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)
+                )
+            ).scalars()
+        )
+
+    # One continuous timeline across three histories: seq keeps counting, so the UI sees a single
+    # run and never a duplicate or a gap.
+    assert [r.seq for r in rows] == list(range(1, len(rows) + 1))
+    assert [r.kind for r in rows].count("run.started") == 1
+    assert [r.kind for r in rows].count("run.continued") == 2
+    assert rows[-1].kind == "run.finished"
+
+
 @dataclass
 class GatedInvocations:
     # Records the invocation for real, then blocks. The crash therefore lands after the tool ran

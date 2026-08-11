@@ -32,6 +32,8 @@ class HarnessWorkflow:
         # identically on every replay. A retried write therefore carries the number it carried the
         # first time, and the projection's unique constraint turns it into a no-op. Reading the
         # next number from Postgres instead would be non-deterministic and would corrupt replay.
+        # It is seeded from the run input rather than zero so that it keeps counting across a
+        # continue-as-new, where the timeline is one run but the history is several.
         self._seq = 0
         self._paused = False
 
@@ -54,6 +56,8 @@ class HarnessWorkflow:
     @workflow.run
     async def run(self, params: RunInput) -> RunOutcome:
         spec = params.spec
+        self._seq = params.seq
+        self._paused = params.paused
 
         async def emit(kind: str, step_position: int | None = None, **payload: object) -> None:
             self._seq += 1
@@ -70,24 +74,28 @@ class HarnessWorkflow:
                 retry_policy=RETRY,
             )
 
-        await emit("run.started", steps=len(spec.steps))
+        if params.start_at == 0:
+            await emit("run.started", steps=len(spec.steps))
 
         # Fetching the tool schemas once, through an activity, is what freezes them for the life
         # of the run: on replay Temporal returns the recorded result instead of re-asking the MCP
         # servers. A run resumed next week therefore sees the schemas it started with, even if a
-        # server has been upgraded since. Workflow versioning, for free.
-        servers = sorted({s for step in spec.steps for s in step.tool_servers})
-        available = await workflow.execute_activity_method(
-            Activities.list_tools,
-            servers,
-            start_to_close_timeout=LIST_TOOLS_TIMEOUT,
-            retry_policy=RETRY,
-        )
+        # server has been upgraded since. Workflow versioning, for free. The same reasoning is why
+        # they are handed to the next execution across a continue-as-new rather than re-fetched.
+        available = params.tool_schemas
+        if available is None:
+            servers = sorted({s for step in spec.steps for s in step.tool_servers})
+            available = await workflow.execute_activity_method(
+                Activities.list_tools,
+                servers,
+                start_to_close_timeout=LIST_TOOLS_TIMEOUT,
+                retry_policy=RETRY,
+            )
 
-        outcomes: list[StepOutcome] = []
-        carry_over = ""
+        outcomes: list[StepOutcome] = list(params.completed)
+        carry_over = params.carry_over
 
-        for step in spec.steps:
+        for index, step in enumerate(spec.steps[params.start_at :], start=params.start_at):
             tools = select_tools(available, step.tool_servers)
             transcript = Transcript.for_step(step.instructions, carry_over)
             turns = 0
@@ -166,6 +174,40 @@ class HarnessWorkflow:
                 hit_turn_limit=hit_limit,
                 summary=carry_over,
             )
+
+            # An agent run has no natural bound on its history: every model call, tool call and
+            # timeline event costs Temporal history events, and a history that grows without limit
+            # eventually hits the server's hard cap and the run dies. continue-as-new is the answer
+            # — finish this execution, start a fresh one with an empty history, same workflow id.
+            #
+            # The boundary is deliberately between steps. Everything needed to carry on is bounded
+            # here: the carry-over summary, the finished outcomes, the frozen schemas. Mid-step the
+            # hand-over would be the full transcript, which is exactly the unbounded thing being
+            # escaped from.
+            history = workflow.info().get_current_history_length()
+            over_budget = (
+                history >= params.max_history_events
+                if params.max_history_events is not None
+                else workflow.info().is_continue_as_new_suggested()
+            )
+            if over_budget and index + 1 < len(spec.steps):
+                await emit("run.continued", step.position, history_length=history)
+                workflow.continue_as_new(
+                    RunInput(
+                        run_id=params.run_id,
+                        spec=spec,
+                        params=params.params,
+                        start_at=index + 1,
+                        seq=self._seq,
+                        # Carried, not dropped: a run paused at a step boundary must still be
+                        # paused after the hand-over.
+                        paused=self._paused,
+                        carry_over=carry_over,
+                        completed=outcomes,
+                        tool_schemas=available,
+                        max_history_events=params.max_history_events,
+                    )
+                )
 
         await emit("run.finished", final_summary=carry_over)
         return RunOutcome(steps=outcomes, final_summary=carry_over)

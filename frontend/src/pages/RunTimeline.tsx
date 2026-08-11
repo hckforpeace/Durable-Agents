@@ -35,6 +35,8 @@ function describe(event: RunEvent): { label: string; detail?: string } {
       return { label: 'Paused' }
     case 'run.resumed':
       return { label: 'Resumed' }
+    case 'run.continued':
+      return { label: 'History handed over', detail: `continued as new after ${p.history_length} events` }
     case 'run.finished':
       return { label: 'Run finished', detail: String(p.final_summary ?? '') }
     default:
