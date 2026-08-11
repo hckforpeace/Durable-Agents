@@ -9,8 +9,10 @@ from app.domain.types import Message, Role
 #
 # truncate_transcript: what protects a single step from a long tool loop. Tool results are the
 # things that explode (a fetched page is tens of kilobytes), so they are dropped oldest-first and
-# replaced with a marker rather than removed, because a tool message with no matching assistant
-# tool_call is rejected by the model APIs.
+# replaced with a marker rather than removed: the model APIs require every assistant tool_call to be
+# answered by a tool message carrying its id, so deleting one orphans the call and the request is
+# rejected. Keeping the message with placeholder content satisfies the pairing and still sheds the
+# bytes.
 
 CARRY_OVER_LIMIT = 4000
 TRANSCRIPT_CHAR_LIMIT = 200_000
