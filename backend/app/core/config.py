@@ -15,9 +15,10 @@ class Settings(BaseSettings):
     mcp_sandbox_root: Path = Path("../sandbox")
     mcp_bin_dir: Path = Path("../mcp-servers/node_modules/.bin")
 
-    # Stands in for the authenticated user until Supabase lands: owner_id is NOT NULL from this
-    # migration on, so every write needs an owner before there is anyone to log in as. Both the
-    # backfill of existing rows and new writes use it, and it disappears once tokens are verified.
+    supabase_url: str = ""
+
+    # Only the owner_id migration still reads this: it is what rows authored before there was
+    # anyone to log in as were backfilled with.
     dev_owner_id: uuid.UUID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
     gemini_api_key: str = ""
