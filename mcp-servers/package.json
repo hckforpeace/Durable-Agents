@@ -1,0 +1,9 @@
+{
+  "name": "durable-agents-mcp-servers",
+  "private": true,
+  "description": "npm-published MCP servers, installed ahead of time so the worker never launches one through npx",
+  "dependencies": {
+    "@modelcontextprotocol/server-everything": "2026.7.4",
+    "@modelcontextprotocol/server-filesystem": "2026.7.10"
+  }
+}

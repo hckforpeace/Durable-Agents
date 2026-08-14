@@ -10,4 +10,4 @@ router = APIRouter(prefix="/tool-servers", tags=["tool-servers"])
 # sandbox root have no business reaching a browser.
 @router.get("", response_model=list[str])
 async def list_tool_servers() -> list[str]:
-    return sorted(default_servers(settings.mcp_sandbox_root))
+    return sorted(default_servers(settings.mcp_sandbox_root, settings.mcp_bin_dir))

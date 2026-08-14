@@ -3,6 +3,7 @@
 install:
 	cd backend && uv sync
 	cd frontend && pnpm install
+	cd mcp-servers && pnpm install
 
 temporal:
 	temporal server start-dev

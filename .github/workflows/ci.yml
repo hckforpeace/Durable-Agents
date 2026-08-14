@@ -65,17 +65,24 @@ jobs:
           enable-cache: true
           cache-dependency-glob: backend/uv.lock
 
-      # The MCP tests spawn real servers as subprocesses: npx for the filesystem and everything
-      # servers, uvx for fetch. Caching both keeps the download out of every run.
+      # The MCP tests spawn real servers as subprocesses: the installed binaries under
+      # mcp-servers/ for filesystem and everything, uvx for fetch.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
+          cache: pnpm
+          cache-dependency-path: mcp-servers/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+        working-directory: mcp-servers
 
       - uses: actions/cache@v6
         with:
-          path: |
-            ~/.npm
-            ~/.cache/uv
+          path: ~/.cache/uv
           key: mcp-servers-${{ runner.os }}-${{ hashFiles('backend/app/mcp/servers.py') }}
           restore-keys: mcp-servers-${{ runner.os }}-
 
