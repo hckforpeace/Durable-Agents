@@ -1,6 +1,7 @@
 import pytest
 from sqlalchemy import select
 
+from app.core.config import settings
 from app.db.models import RunEvent
 from app.db.projection import RunProjection
 
@@ -57,7 +58,11 @@ async def test_a_duplicate_write_does_not_disturb_the_original_row(sessions, run
 async def test_the_same_seq_in_a_different_run_is_a_separate_event(sessions, run_id):
     from app.db.models import Run
 
-    other = Run(harness_snapshot={"name": "other", "steps": []}, workflow_id="wf-other")
+    other = Run(
+        owner_id=settings.dev_owner_id,
+        harness_snapshot={"name": "other", "steps": []},
+        workflow_id="wf-other",
+    )
     async with sessions() as session, session.begin():
         session.add(other)
 

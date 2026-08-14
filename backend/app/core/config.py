@@ -1,3 +1,4 @@
+import uuid
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -13,6 +14,12 @@ class Settings(BaseSettings):
 
     mcp_sandbox_root: Path = Path("../sandbox")
     mcp_bin_dir: Path = Path("../mcp-servers/node_modules/.bin")
+
+    supabase_url: str = ""
+
+    # Only the owner_id migration still reads this: it is what rows authored before there was
+    # anyone to log in as were backfilled with.
+    dev_owner_id: uuid.UUID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
     gemini_api_key: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"

@@ -1,4 +1,7 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { NavLink, Outlet } from 'react-router'
+import { useSession } from './auth'
+import { supabase } from './supabase'
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
   `rounded-md px-3 py-1.5 text-sm transition-colors ${
@@ -6,6 +9,16 @@ const linkClass = ({ isActive }: { isActive: boolean }) =>
   }`
 
 export default function Layout() {
+  const session = useSession()
+  const queryClient = useQueryClient()
+
+  // Cached harnesses and runs belong to whoever was signed in. Without this, the next user to sign
+  // in on this browser is shown the previous one's data until every query refetches.
+  async function signOut() {
+    await supabase.auth.signOut()
+    queryClient.clear()
+  }
+
   return (
     <div className="min-h-screen bg-neutral-950 text-neutral-100">
       <header className="border-b border-neutral-800">
@@ -19,6 +32,13 @@ export default function Layout() {
               Runs
             </NavLink>
           </nav>
+
+          <div className="ml-auto flex items-center gap-3 text-sm text-neutral-500">
+            <span>{session?.user.email}</span>
+            <button type="button" onClick={signOut} className="hover:text-neutral-200">
+              Sign out
+            </button>
+          </div>
         </div>
       </header>
 

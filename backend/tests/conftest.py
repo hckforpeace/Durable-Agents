@@ -6,10 +6,15 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.api.auth import current_user
 from app.core.config import settings
 from app.core.db import get_session
 from app.db.models import Base, Run
 from app.main import app
+
+# Tests authenticate by overriding the dependency, not by minting real tokens: what the JWT rules
+# themselves accept is pinned separately in tests/unit/test_auth.py.
+OWNER = uuid.UUID("11111111-1111-1111-1111-111111111111")
 
 # A dedicated database, never the dev one: these tests truncate between cases. The schema is built
 # from the models rather than by running the migrations, so a failure here is about the code under
@@ -39,6 +44,7 @@ async def client(sessions):
             yield session
 
     app.dependency_overrides[get_session] = override
+    app.dependency_overrides[current_user] = lambda: OWNER
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as http:
         yield http
@@ -50,6 +56,7 @@ async def run_id(sessions) -> uuid.UUID:
     # run_events has a foreign key to runs, so a row has to exist before anything can be projected
     # against it. Until the API lands, tests stand in for whatever launches the run.
     run = Run(
+        owner_id=OWNER,
         harness_snapshot={"name": "test", "steps": []},
         workflow_id=f"wf-{uuid.uuid4()}",
     )

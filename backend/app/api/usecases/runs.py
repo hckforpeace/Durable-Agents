@@ -34,12 +34,17 @@ def to_spec(harness: Harness) -> HarnessSpec:
 
 
 async def launch_run(
-    session: AsyncSession, client: Client, harness_id: uuid.UUID, payload: RunLaunchIn
+    session: AsyncSession,
+    client: Client,
+    owner_id: uuid.UUID,
+    harness_id: uuid.UUID,
+    payload: RunLaunchIn,
 ) -> RunOut:
-    harness = await load_harness(session, harness_id)
+    harness = await load_harness(session, owner_id, harness_id)
     spec = to_spec(harness)
 
     run = Run(
+        owner_id=harness.owner_id,
         harness_id=harness.id,
         harness_snapshot=asdict(spec),
         workflow_id="",
@@ -77,15 +82,21 @@ async def launch_run(
     return RunOut.model_validate(run)
 
 
-async def get_run(session: AsyncSession, run_id: uuid.UUID) -> RunOut:
+async def load_run(session: AsyncSession, owner_id: uuid.UUID, run_id: uuid.UUID) -> Run:
     run = await session.get(Run, run_id)
-    if run is None:
+    if run is None or run.owner_id != owner_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
-    return RunOut.model_validate(run)
+    return run
 
 
-async def list_runs(session: AsyncSession) -> list[RunOut]:
-    rows = await session.execute(select(Run).order_by(Run.created_at.desc()))
+async def get_run(session: AsyncSession, owner_id: uuid.UUID, run_id: uuid.UUID) -> RunOut:
+    return RunOut.model_validate(await load_run(session, owner_id, run_id))
+
+
+async def list_runs(session: AsyncSession, owner_id: uuid.UUID) -> list[RunOut]:
+    rows = await session.execute(
+        select(Run).where(Run.owner_id == owner_id).order_by(Run.created_at.desc())
+    )
     return [RunOut.model_validate(r) for r in rows.scalars()]
 
 
@@ -93,9 +104,13 @@ async def list_runs(session: AsyncSession) -> list[RunOut]:
 # workflow, `> after` is both the "what is new" query and the guarantee that nothing is missed:
 # a client that sleeps through fifty events still resumes exactly where it left off.
 async def list_run_events(
-    session: AsyncSession, run_id: uuid.UUID, after: int = 0, limit: int = 200
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    run_id: uuid.UUID,
+    after: int = 0,
+    limit: int = 200,
 ) -> list[RunEventOut]:
-    await get_run(session, run_id)
+    await load_run(session, owner_id, run_id)
     rows = await session.execute(
         select(RunEvent)
         .where(RunEvent.run_id == run_id, RunEvent.seq > after)
@@ -108,10 +123,8 @@ async def list_run_events(
 ACTIVE = {RunStatus.PENDING, RunStatus.RUNNING, RunStatus.PAUSED}
 
 
-async def load_active_run(session: AsyncSession, run_id: uuid.UUID) -> Run:
-    run = await session.get(Run, run_id)
-    if run is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "run not found")
+async def load_active_run(session: AsyncSession, owner_id: uuid.UUID, run_id: uuid.UUID) -> Run:
+    run = await load_run(session, owner_id, run_id)
     if run.status not in ACTIVE:
         raise HTTPException(status.HTTP_409_CONFLICT, f"the run is already {run.status}")
     return run
@@ -121,9 +134,9 @@ async def load_active_run(session: AsyncSession, run_id: uuid.UUID) -> Run:
 # can read the state without querying Temporal. Signals are recorded in the workflow's history, so
 # a pause outlives a worker crash — the column alone could not do that.
 async def control_run(
-    session: AsyncSession, client: Client, run_id: uuid.UUID, action: str
+    session: AsyncSession, client: Client, owner_id: uuid.UUID, run_id: uuid.UUID, action: str
 ) -> RunOut:
-    run = await load_active_run(session, run_id)
+    run = await load_active_run(session, owner_id, run_id)
     handle = client.get_workflow_handle(run.workflow_id)
 
     try:
