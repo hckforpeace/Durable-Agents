@@ -180,8 +180,10 @@ not something a model can act on.
 
 ### MCP sessions are owned by the worker
 
-Servers are stdio subprocesses spawned once at boot, not per run: a cold `npx` start costs hundreds
-of milliseconds and is better paid at startup than mid-run. Each server gets a supervisor task that
+Servers are stdio subprocesses spawned once at boot, not per run: a cold start costs hundreds of
+milliseconds and is better paid at startup than mid-run. The npm-published ones are launched from
+binaries installed ahead of time under `mcp-servers/`, never through `npx`, because stdout is the
+JSON-RPC transport and npm writes its install summary there. Each server gets a supervisor task that
 opens the connection and then parks, because `stdio_client` uses anyio cancel scopes, which must be
 entered and exited in the *same* task.
 

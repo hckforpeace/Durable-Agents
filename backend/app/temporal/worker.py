@@ -20,7 +20,7 @@ log = structlog.get_logger()
 async def main() -> None:
     client = await Client.connect(settings.temporal_address)
 
-    tools = McpToolRegistry(default_servers(settings.mcp_sandbox_root))
+    tools = McpToolRegistry(default_servers(settings.mcp_sandbox_root, settings.mcp_bin_dir))
     await tools.start()
 
     activities = Activities(

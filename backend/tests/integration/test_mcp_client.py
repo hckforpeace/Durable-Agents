@@ -1,8 +1,9 @@
 import pytest
 from mcp.shared.exceptions import MCPError
 
+from app.core.config import settings
 from app.domain.tools import to_model_format
-from app.mcp.client import McpToolRegistry, ServerConfig
+from app.mcp.client import McpToolRegistry
 from app.mcp.servers import default_servers, everything_server
 
 pytestmark = pytest.mark.integration
@@ -13,7 +14,7 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 async def everything():
-    registry = McpToolRegistry(everything_server())
+    registry = McpToolRegistry(everything_server(settings.mcp_bin_dir))
     await registry.start()
     yield registry
     await registry.stop()
@@ -95,7 +96,7 @@ async def test_a_dead_server_is_dropped_and_respawned(everything: McpToolRegistr
 
 
 async def test_the_filesystem_server_writes_inside_the_sandbox(tmp_path):
-    registry = McpToolRegistry(default_servers(tmp_path))
+    registry = McpToolRegistry(default_servers(tmp_path, settings.mcp_bin_dir))
     await registry.start()
     try:
         available = await registry.list_tools(["filesystem"])
@@ -116,7 +117,7 @@ async def test_the_filesystem_server_writes_inside_the_sandbox(tmp_path):
 async def test_the_filesystem_server_refuses_to_escape_the_sandbox(tmp_path):
     # The sandbox root is a real boundary enforced by the server, not a convention we rely on
     # the model to respect.
-    registry = McpToolRegistry(default_servers(tmp_path))
+    registry = McpToolRegistry(default_servers(tmp_path, settings.mcp_bin_dir))
     await registry.start()
     try:
         result = await registry.call(
@@ -133,7 +134,7 @@ async def test_the_filesystem_server_refuses_to_escape_the_sandbox(tmp_path):
 async def test_the_fetch_server_starts_and_exposes_its_tool(tmp_path):
     # Guards the pinned `mcp<2` in servers.py: without it this server dies on import against
     # SDK 2.x, and the failure would otherwise only show up on the first real run.
-    registry = McpToolRegistry(default_servers(tmp_path))
+    registry = McpToolRegistry(default_servers(tmp_path, settings.mcp_bin_dir))
     await registry.start()
     try:
         available = await registry.list_tools(["fetch"])
@@ -143,13 +144,7 @@ async def test_the_fetch_server_starts_and_exposes_its_tool(tmp_path):
 
 
 async def test_stopping_closes_every_session():
-    registry = McpToolRegistry(
-        {
-            "everything": ServerConfig(
-                command="npx", args=["-y", "@modelcontextprotocol/server-everything"]
-            )
-        }
-    )
+    registry = McpToolRegistry(everything_server(settings.mcp_bin_dir))
     await registry.start()
     assert registry.sessions
     await registry.stop()
