@@ -40,6 +40,7 @@ async def launch_run(
     spec = to_spec(harness)
 
     run = Run(
+        owner_id=harness.owner_id,
         harness_id=harness.id,
         harness_snapshot=asdict(spec),
         workflow_id="",

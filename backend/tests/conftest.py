@@ -50,6 +50,7 @@ async def run_id(sessions) -> uuid.UUID:
     # run_events has a foreign key to runs, so a row has to exist before anything can be projected
     # against it. Until the API lands, tests stand in for whatever launches the run.
     run = Run(
+        owner_id=settings.dev_owner_id,
         harness_snapshot={"name": "test", "steps": []},
         workflow_id=f"wf-{uuid.uuid4()}",
     )

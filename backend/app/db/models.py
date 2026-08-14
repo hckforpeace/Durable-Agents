@@ -50,11 +50,21 @@ def _created_at() -> Mapped[datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+def _owner_id() -> Mapped[uuid.UUID]:
+    # The `sub` of a Supabase access token. No foreign key: users live in Supabase's database, not
+    # ours, so nothing here can reference them and a deleted user leaves rows behind by design.
+    return mapped_column(UUID(as_uuid=True), index=True)
+
+
 class Harness(Base):
     __tablename__ = "harnesses"
+    # Names are unique per owner, not globally, or the second user to author "Research report"
+    # collides with the first — and learns that the first exists.
+    __table_args__ = (UniqueConstraint("owner_id", "name"),)
 
     id: Mapped[uuid.UUID] = _uuid_pk()
-    name: Mapped[str] = mapped_column(String(200), unique=True)
+    owner_id: Mapped[uuid.UUID] = _owner_id()
+    name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str] = mapped_column(Text, default="")
     model: Mapped[str | None] = mapped_column(String(100), default=None)
     created_at: Mapped[datetime] = _created_at()
@@ -90,6 +100,9 @@ class Run(Base):
     __tablename__ = "runs"
 
     id: Mapped[uuid.UUID] = _uuid_pk()
+    # Copied from the harness at launch rather than joined through harness_id: that foreign key is
+    # SET NULL on delete, so a run outlives its harness and would otherwise lose its owner.
+    owner_id: Mapped[uuid.UUID] = _owner_id()
     harness_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("harnesses.id", ondelete="SET NULL"), index=True
     )

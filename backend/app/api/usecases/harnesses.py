@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import HarnessIn, HarnessOut
+from app.core.config import settings
 from app.db.models import Harness, HarnessStep
 
 # What the API actually does, independent of how it was called. Routes know about paths and status
@@ -44,6 +45,7 @@ async def get_harness(session: AsyncSession, harness_id: uuid.UUID) -> HarnessOu
 
 async def create_harness(session: AsyncSession, payload: HarnessIn) -> HarnessOut:
     harness = Harness(
+        owner_id=settings.dev_owner_id,
         name=payload.name,
         description=payload.description,
         model=payload.model,
