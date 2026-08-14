@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { supabase } from './supabase'
 
 // Every response is parsed rather than cast. `as Harness` would be a promise the compiler cannot
 // keep: the backend is a separate process that can change under us, and a wrong shape should fail
@@ -56,11 +57,27 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, {
+async function send(path: string, token: string | undefined, init?: RequestInit) {
+  return fetch(`/api${path}`, {
     ...init,
-    headers: init?.body ? { 'content-type': 'application/json' } : undefined,
+    headers: {
+      ...(init?.body ? { 'content-type': 'application/json' } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
   })
+}
+
+async function request<T>(path: string, schema: z.ZodType<T>, init?: RequestInit): Promise<T> {
+  const { data } = await supabase.auth.getSession()
+  let response = await send(path, data.session?.access_token, init)
+
+  // The access token is short-lived, and the client only refreshes it on its own schedule — a tab
+  // left open past expiry sends a stale one. A single forced refresh distinguishes that from a
+  // token that is genuinely no longer good; onAuthStateChange takes it from there on failure.
+  if (response.status === 401) {
+    const { data: refreshed } = await supabase.auth.refreshSession()
+    if (refreshed.session) response = await send(path, refreshed.session.access_token, init)
+  }
 
   if (!response.ok) {
     // FastAPI puts the reason in `detail`; fall back to the status text when the body is not JSON.

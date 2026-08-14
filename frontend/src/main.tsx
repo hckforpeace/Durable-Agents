@@ -3,16 +3,23 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from 'react-router'
 import Layout from './Layout'
+import { AuthProvider, RequireAuth } from './auth'
 import './index.css'
 import Harnesses from './pages/Harnesses'
 import HarnessEditor from './pages/HarnessEditor'
+import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 import RunTimeline from './pages/RunTimeline'
 import Runs from './pages/Runs'
 
 const router = createBrowserRouter([
+  { path: '/login', element: <Login /> },
   {
-    element: <Layout />,
+    element: (
+      <RequireAuth>
+        <Layout />
+      </RequireAuth>
+    ),
     children: [
       { path: '/', element: <Harnesses /> },
       { path: '/harnesses/new', element: <HarnessEditor /> },
@@ -32,8 +39,10 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>
+    <AuthProvider>
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </AuthProvider>
   </StrictMode>,
 )
