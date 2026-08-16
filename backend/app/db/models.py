@@ -179,9 +179,7 @@ class OAuthConnection(Base):
     # add once there are rows to backfill.
     key_version: Mapped[int] = mapped_column(Integer, default=1)
     scopes: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
-    status: Mapped[ConnectionStatus] = mapped_column(
-        String(20), default=ConnectionStatus.CONNECTED
-    )
+    status: Mapped[ConnectionStatus] = mapped_column(String(20), default=ConnectionStatus.CONNECTED)
     error: Mapped[str | None] = mapped_column(Text, default=None)
     broken_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     created_at: Mapped[datetime] = _created_at()

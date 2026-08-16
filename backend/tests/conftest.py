@@ -32,8 +32,7 @@ async def sessions():
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(
             text(
-                "TRUNCATE harnesses, runs, oauth_connections, oauth_states"
-                " RESTART IDENTITY CASCADE"
+                "TRUNCATE harnesses, runs, oauth_connections, oauth_states RESTART IDENTITY CASCADE"
             )
         )
     try:
