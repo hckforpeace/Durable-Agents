@@ -139,13 +139,8 @@ async def complete_gmail_connect(
             return "error"
         email = profile.json()["emailAddress"]
 
-    existing = await session.execute(
-        select(OAuthConnection).where(
-            OAuthConnection.owner_id == consumed.owner_id, OAuthConnection.provider == GMAIL
-        )
-    )
     # Reconnecting is the same flow as connecting, upserting in place, so the two cannot drift.
-    connection = existing.scalar_one_or_none() or OAuthConnection(
+    connection = await load_connection(session, consumed.owner_id) or OAuthConnection(
         owner_id=consumed.owner_id, provider=GMAIL
     )
     connection.email = email
@@ -162,13 +157,58 @@ async def complete_gmail_connect(
     return "connected"
 
 
-async def disconnect_gmail(session: AsyncSession, owner_id: uuid.UUID) -> None:
-    existing = await session.execute(
+class ConnectionBroken(Exception):
+    """The stored grant is dead and only the user can fix it, by consenting again."""
+
+
+RECONNECT_REQUIRED = "Gmail authorisation expired — reconnect required"
+
+
+async def refresh_access_token(session: AsyncSession, connection: OAuthConnection) -> str:
+    async with httpx.AsyncClient(timeout=15) as http:
+        response = await http.post(
+            TOKEN_URL,
+            data={
+                "refresh_token": decrypt(connection.refresh_token_enc),
+                "client_id": settings.google_client_id,
+                "client_secret": settings.google_client_secret,
+                "grant_type": "refresh_token",
+            },
+        )
+
+    # invalid_grant is the only answer that means the grant itself is gone — revoked, expired, or
+    # consent withdrawn. Everything else is Google having a bad minute, and marking those broken
+    # would turn one upstream blip into a reconnect prompt for every user at once.
+    if response.status_code == 400 and response.json().get("error") == "invalid_grant":
+        connection.status = ConnectionStatus.BROKEN
+        connection.error = RECONNECT_REQUIRED
+        connection.broken_at = datetime.now(UTC)
+        await session.commit()
+        log.warning(
+            "oauth.refresh.invalid_grant", provider=GMAIL, owner_id=str(connection.owner_id)
+        )
+        raise ConnectionBroken(RECONNECT_REQUIRED)
+
+    response.raise_for_status()
+
+    connection.last_refreshed_at = datetime.now(UTC)
+    await session.commit()
+    return str(response.json()["access_token"])
+
+
+async def load_connection(
+    session: AsyncSession, owner_id: uuid.UUID, provider: str = GMAIL
+) -> OAuthConnection | None:
+    rows = await session.execute(
         select(OAuthConnection).where(
-            OAuthConnection.owner_id == owner_id, OAuthConnection.provider == GMAIL
+            OAuthConnection.owner_id == owner_id, OAuthConnection.provider == provider
         )
     )
-    connection = existing.scalar_one_or_none()
+    return rows.scalar_one_or_none()
+
+
+async def disconnect_gmail(session: AsyncSession, owner_id: uuid.UUID) -> None:
+    connection = await load_connection(session, owner_id)
     if connection is None:
         return
 

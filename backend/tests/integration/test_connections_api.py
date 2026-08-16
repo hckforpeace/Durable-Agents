@@ -250,3 +250,86 @@ async def test_another_owners_connection_is_invisible(client, sessions):
     # And disconnecting must not reach across owners either.
     assert (await client.delete("/connections/gmail")).status_code == 204
     assert len(await connections_of(sessions)) == 1
+
+
+async def connect(client, sessions) -> OAuthConnection:
+    await client.get(
+        "/connections/gmail/callback", params={"state": await start(client), "code": "auth-code"}
+    )
+    return (await connections_of(sessions))[0]
+
+
+async def test_a_refresh_returns_an_access_token_and_stamps_the_row(client, sessions):
+    connection = await connect(client, sessions)
+    before = connection.last_refreshed_at
+
+    async with sessions() as session:
+        stored = await session.get(OAuthConnection, connection.id)
+        assert await uc.refresh_access_token(session, stored) == "ya29.access"
+
+    refreshed = (await connections_of(sessions))[0]
+    assert refreshed.status == ConnectionStatus.CONNECTED
+    assert refreshed.last_refreshed_at >= before
+
+
+async def test_invalid_grant_marks_the_connection_broken(client, sessions, google):
+    _, behaviour = google
+    connection = await connect(client, sessions)
+    behaviour["token_status"] = 400
+
+    async with sessions() as session:
+        stored = await session.get(OAuthConnection, connection.id)
+        with pytest.raises(uc.ConnectionBroken):
+            await uc.refresh_access_token(session, stored)
+
+    broken = (await connections_of(sessions))[0]
+    assert broken.status == ConnectionStatus.BROKEN
+    assert broken.error == uc.RECONNECT_REQUIRED
+    assert broken.broken_at is not None
+    # The token is kept: reconnecting replaces it, and throwing it away would lose the only record
+    # of what was revoked.
+    assert broken.refresh_token_enc
+
+
+async def test_a_google_outage_does_not_mark_anything_broken(client, sessions, google):
+    _, behaviour = google
+    connection = await connect(client, sessions)
+    behaviour["token_status"] = 500
+
+    async with sessions() as session:
+        stored = await session.get(OAuthConnection, connection.id)
+        with pytest.raises(httpx.HTTPStatusError):
+            await uc.refresh_access_token(session, stored)
+
+    assert (await connections_of(sessions))[0].status == ConnectionStatus.CONNECTED
+
+
+async def test_a_broken_connection_is_visible_to_the_ui(client, sessions, google):
+    _, behaviour = google
+    connection = await connect(client, sessions)
+    behaviour["token_status"] = 400
+    async with sessions() as session:
+        stored = await session.get(OAuthConnection, connection.id)
+        with pytest.raises(uc.ConnectionBroken):
+            await uc.refresh_access_token(session, stored)
+
+    listed = (await client.get("/connections")).json()
+    assert listed[0]["status"] == "broken"
+    assert listed[0]["error"] == uc.RECONNECT_REQUIRED
+
+
+async def test_reconnecting_clears_the_broken_state(client, sessions, google):
+    _, behaviour = google
+    connection = await connect(client, sessions)
+    behaviour["token_status"] = 400
+    async with sessions() as session:
+        stored = await session.get(OAuthConnection, connection.id)
+        with pytest.raises(uc.ConnectionBroken):
+            await uc.refresh_access_token(session, stored)
+
+    behaviour["token_status"] = 200
+    reconnected = await connect(client, sessions)
+    assert reconnected.id == connection.id
+    assert reconnected.status == ConnectionStatus.CONNECTED
+    assert reconnected.error is None
+    assert reconnected.broken_at is None
