@@ -5,6 +5,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router'
 import Layout from './Layout'
 import { AuthProvider, RequireAuth } from './auth'
 import './index.css'
+import Connections from './pages/Connections'
 import Harnesses from './pages/Harnesses'
 import HarnessEditor from './pages/HarnessEditor'
 import Login from './pages/Login'
@@ -26,6 +27,7 @@ const router = createBrowserRouter([
       { path: '/harnesses/:harnessId', element: <HarnessEditor /> },
       { path: '/runs', element: <Runs /> },
       { path: '/runs/:runId', element: <RunTimeline /> },
+      { path: '/settings/connections', element: <Connections /> },
       { path: '*', element: <NotFound /> },
     ],
   },

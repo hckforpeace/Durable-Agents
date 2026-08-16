@@ -42,9 +42,22 @@ export const runEventSchema = z.object({
   created_at: z.string(),
 })
 
+export const connectionSchema = z.object({
+  provider: z.string(),
+  email: z.string(),
+  status: z.enum(['connected', 'broken']),
+  error: z.string().nullable(),
+  created_at: z.string(),
+  last_refreshed_at: z.string().nullable(),
+})
+
+// Not decoration: this string is handed straight to window.location.assign.
+export const authorizeUrlSchema = z.object({ authorize_url: z.url() })
+
 export type Step = z.infer<typeof stepSchema>
 export type Harness = z.infer<typeof harnessSchema>
 export type Run = z.infer<typeof runSchema>
+export type Connection = z.infer<typeof connectionSchema>
 export type RunEvent = z.infer<typeof runEventSchema>
 export type RunStatus = Run['status']
 
@@ -110,6 +123,11 @@ export const api = {
     request(`/harnesses/${id}`, z.undefined(), { method: 'DELETE' }),
 
   listToolServers: () => request('/tool-servers', z.array(z.string())),
+
+  listConnections: () => request('/connections', z.array(connectionSchema)),
+  startGmailConnect: () =>
+    request('/connections/gmail/start', authorizeUrlSchema, { method: 'POST' }),
+  disconnectGmail: () => request('/connections/gmail', z.undefined(), { method: 'DELETE' }),
 
   listRuns: () => request('/runs', z.array(runSchema)),
   getRun: (id: string) => request(`/runs/${id}`, runSchema),

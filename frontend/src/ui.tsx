@@ -5,11 +5,20 @@ export function Panel({ children }: { children: ReactNode }) {
   return <div className="rounded-lg border border-neutral-800 bg-neutral-900/40">{children}</div>
 }
 
-export function Empty({ title, hint }: { title: string; hint?: string }) {
+export function Empty({
+  title,
+  hint,
+  children,
+}: {
+  title: string
+  hint?: string
+  children?: ReactNode
+}) {
   return (
     <div className="rounded-lg border border-dashed border-neutral-800 px-6 py-12 text-center">
       <p className="text-neutral-300">{title}</p>
       {hint && <p className="mt-1 text-sm text-neutral-500">{hint}</p>}
+      {children}
     </div>
   )
 }
