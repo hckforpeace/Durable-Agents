@@ -21,6 +21,15 @@ class Settings(BaseSettings):
     # anyone to log in as were backfilled with.
     dev_owner_id: uuid.UUID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    google_redirect_uri: str = "http://localhost:8000/connections/gmail/callback"
+
+    # Comma-separated Fernet keys, newest first. No default: see app/core/crypto.py.
+    token_encryption_keys: str = ""
+
+    frontend_url: str = "http://localhost:5173"
+
     gemini_api_key: str = ""
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     gemini_model: str = "gemini-3.5-flash-lite"
