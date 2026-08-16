@@ -30,7 +30,12 @@ async def sessions():
     engine = create_async_engine(TEST_DATABASE_URL)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        await conn.execute(text("TRUNCATE harnesses, runs RESTART IDENTITY CASCADE"))
+        await conn.execute(
+            text(
+                "TRUNCATE harnesses, runs, oauth_connections, oauth_states"
+                " RESTART IDENTITY CASCADE"
+            )
+        )
     try:
         yield async_sessionmaker(engine, expire_on_commit=False)
     finally:
