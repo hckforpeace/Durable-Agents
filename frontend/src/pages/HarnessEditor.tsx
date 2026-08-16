@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
 import { api, type HarnessInput } from '../api'
 import { Failed, Loading } from '../ui'
 
@@ -23,6 +23,14 @@ export default function HarnessEditor() {
   const [steps, setSteps] = useState<DraftStep[]>([blankStep()])
 
   const servers = useQuery({ queryKey: ['tool-servers'], queryFn: api.listToolServers })
+  const connections = useQuery({ queryKey: ['connections'], queryFn: api.listConnections })
+
+  // Hardcoding the one connection-backed server rather than widening /tool-servers to say which
+  // ones need connecting: that response is a bare list of names, and one flag is not worth the
+  // churn while there is exactly one such server.
+  const gmailConnected = connections.data?.some(
+    (c) => c.provider === 'gmail' && c.status === 'connected',
+  )
   const existing = useQuery({
     queryKey: ['harness', harnessId],
     queryFn: () => api.getHarness(harnessId!),
@@ -170,6 +178,16 @@ export default function HarnessEditor() {
                       onChange={() => toggleServer(index, server)}
                     />
                     {server}
+                    {/* The checkbox stays enabled: authoring a harness before connecting Gmail is
+                        legitimate, and the run is what fails if it is still not connected. */}
+                    {server === 'gmail' && connections.isSuccess && !gmailConnected && (
+                      <Link
+                        to="/settings/connections"
+                        className="text-xs text-amber-400 hover:text-amber-300"
+                      >
+                        not connected
+                      </Link>
+                    )}
                   </label>
                 ))}
               </div>
