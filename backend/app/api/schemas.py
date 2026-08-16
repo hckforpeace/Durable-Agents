@@ -67,3 +67,18 @@ class RunEventOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class ConnectionOut(BaseModel):
+    provider: str
+    email: str
+    status: str
+    error: str | None
+    created_at: datetime
+    last_refreshed_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
+class AuthorizeUrlOut(BaseModel):
+    authorize_url: str

@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.routes import harnesses, runs, tool_servers
+from app.api.routes import connections, harnesses, runs, tool_servers
 
 app = FastAPI(title="Durable Agents")
 
@@ -13,6 +13,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(connections.router)
 app.include_router(harnesses.router)
 app.include_router(runs.launcher)
 app.include_router(runs.router)

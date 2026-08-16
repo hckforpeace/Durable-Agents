@@ -26,6 +26,7 @@ sandbox/*
 # Local planning notes, never tracked
 PLAN.md
 notes/
+deck/
 
 # Editors / OS
 .vscode/
