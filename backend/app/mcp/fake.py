@@ -17,6 +17,8 @@ class Invocation:
     tool: str
     arguments: dict[str, Any]
     call_id: str
+    run_id: str = ""
+    owner_id: str = ""
 
 
 @dataclass
@@ -26,18 +28,37 @@ class FakeToolRegistry:
     # calls they actually care about.
     handlers: dict[str, Callable[[dict[str, Any]], str]] = field(default_factory=dict)
     invocations: list[Invocation] = field(default_factory=list)
+    # Per-owner overrides, so a test can assert two users are shown different tool lists. Without
+    # this the fake cannot express the thing the gateway exists to guarantee.
+    schemas_by_owner: dict[str, dict[str, list[ToolSchema]]] = field(default_factory=dict)
 
     def count(self, tool: str) -> int:
         return sum(1 for i in self.invocations if i.tool == tool)
 
-    async def list_tools(self, servers: list[str]) -> dict[str, list[ToolSchema]]:
-        return {s: self.schemas.get(s, []) for s in servers}
+    async def list_tools(
+        self, servers: list[str], run_id: str = "", owner_id: str = ""
+    ) -> dict[str, list[ToolSchema]]:
+        schemas = self.schemas_by_owner.get(owner_id, self.schemas)
+        return {s: schemas.get(s, []) for s in servers}
 
     async def call(
-        self, server: str, tool: str, arguments: dict[str, Any], call_id: str
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        call_id: str,
+        run_id: str = "",
+        owner_id: str = "",
     ) -> ToolResult:
         self.invocations.append(
-            Invocation(server=server, tool=tool, arguments=dict(arguments), call_id=call_id)
+            Invocation(
+                server=server,
+                tool=tool,
+                arguments=dict(arguments),
+                call_id=call_id,
+                run_id=run_id,
+                owner_id=owner_id,
+            )
         )
         handler = self.handlers.get(f"{server}__{tool}")
         if handler is None:

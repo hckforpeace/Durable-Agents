@@ -76,15 +76,23 @@ class GatedTools:
     def count(self, tool: str) -> int:
         return self.inner.count(tool)
 
-    async def list_tools(self, servers: list[str]) -> dict[str, list[ToolSchema]]:
-        return await self.inner.list_tools(servers)
+    async def list_tools(
+        self, servers: list[str], run_id: str = "", owner_id: str = ""
+    ) -> dict[str, list[ToolSchema]]:
+        return await self.inner.list_tools(servers, run_id, owner_id)
 
     async def call(
-        self, server: str, tool: str, arguments: dict[str, Any], call_id: str
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        call_id: str,
+        run_id: str = "",
+        owner_id: str = "",
     ) -> ToolResult:
         # Records the invocation first, then blocks. That ordering is the point: the side effect
         # has happened when the worker dies, but Temporal never learns the result.
-        result = await self.inner.call(server, tool, arguments, call_id)
+        result = await self.inner.call(server, tool, arguments, call_id, run_id, owner_id)
         if len(self.inner.invocations) == self.block_at_call:
             self.reached.set()
             await self.release.wait()
@@ -477,3 +485,76 @@ async def test_an_idempotency_key_suppresses_a_tool_call_repeated_after_a_crash(
     # attempt found the recorded invocation and returned it instead of writing the file again.
     assert tools.count("write_file") == 1
     assert result.final_summary == "wrote it"
+
+
+async def test_the_owner_survives_a_continue_as_new(sessions, run_id):
+    # The hand-over rebuilds RunInput field by field, so an owner dropped there would only show up
+    # on runs long enough to continue — and then as an empty credential, not an error.
+    owner = str(uuid.uuid4())
+    call = ToolCall(id="c1", name="filesystem__write_file", arguments={"path": "report.md"})
+    model = ScriptedModel(
+        script=[
+            ModelResponse(content="did one"),
+            ModelResponse(tool_calls=[call]),
+            ModelResponse(content="did two"),
+        ]
+    )
+    tools = FakeToolRegistry(schemas={"filesystem": [WRITE_FILE]})
+    spec = HarnessSpec(
+        name="two-step",
+        steps=[
+            StepSpec(position=0, instructions="One."),
+            StepSpec(position=1, instructions="Two.", tool_servers=["filesystem"]),
+        ],
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        async with make_worker(env.client, queue, model, tools, RunProjection(sessions)):
+            handle = await env.client.start_workflow(
+                HarnessWorkflow.run,
+                RunInput(run_id=str(run_id), spec=spec, owner_id=owner, max_history_events=10),
+                id=f"run-{uuid.uuid4()}",
+                task_queue=queue,
+            )
+            first_execution = handle.first_execution_run_id
+            await asyncio.wait_for(handle.result(), 60)
+            described = await handle.describe()
+
+    assert described.run_id != first_execution, "the run never continued as new"
+
+    # The tool call happens in the second step, which runs in the fresh execution.
+    assert [i.owner_id for i in tools.invocations] == [owner]
+    assert [i.run_id for i in tools.invocations] == [str(run_id)]
+
+
+async def test_two_owners_can_be_shown_different_tools(sessions):
+    # The fake's per-owner schemas exist for this: the registry is what decides, and a run only
+    # ever sees the list belonging to whoever launched it.
+    alice, bob = str(uuid.uuid4()), str(uuid.uuid4())
+    tools = FakeToolRegistry(
+        schemas_by_owner={alice: {"filesystem": [WRITE_FILE]}, bob: {"filesystem": []}}
+    )
+    spec = HarnessSpec(
+        name="writer",
+        steps=[StepSpec(position=0, instructions="Write.", tool_servers=["filesystem"])],
+    )
+
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"durability-{uuid.uuid4()}"
+        seen: dict[str, list[dict[str, Any]]] = {}
+
+        for owner in (alice, bob):
+            model = ScriptedModel(script=[ModelResponse(content="done")])
+            async with make_worker(env.client, queue, model, tools):
+                handle = await env.client.start_workflow(
+                    HarnessWorkflow.run,
+                    RunInput(run_id=str(uuid.uuid4()), spec=spec, owner_id=owner),
+                    id=f"run-{uuid.uuid4()}",
+                    task_queue=queue,
+                )
+                await asyncio.wait_for(handle.result(), 60)
+            seen[owner] = model.calls[0].tools
+
+    assert [t["function"]["name"] for t in seen[alice]] == ["filesystem__write_file"]
+    assert seen[bob] == []

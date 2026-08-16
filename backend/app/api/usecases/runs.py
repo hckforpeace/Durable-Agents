@@ -63,7 +63,14 @@ async def launch_run(
     try:
         handle = await client.start_workflow(
             HarnessWorkflow.run,
-            RunInput(run_id=str(run.id), spec=spec, params=dict(payload.params)),
+            # The authenticated argument, not harness.owner_id. They are equal because
+            # load_harness enforces it, but the argument is the fact.
+            RunInput(
+                run_id=str(run.id),
+                spec=spec,
+                params=dict(payload.params),
+                owner_id=str(owner_id),
+            ),
             id=run.workflow_id,
             task_queue=settings.temporal_task_queue,
         )

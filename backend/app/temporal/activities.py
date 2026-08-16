@@ -8,7 +8,7 @@ from app.domain.tools import split_qualified
 from app.domain.types import ModelResponse, ToolResult, ToolSchema
 from app.llm.base import Model
 from app.mcp.base import ToolRegistry
-from app.temporal.io import CallModelInput, CallToolInput, RecordEventInput
+from app.temporal.io import CallModelInput, CallToolInput, ListToolsInput, RecordEventInput
 
 # Activities are methods rather than module functions so the worker can inject the model and tool
 # registry — the real ones in production, the scripted ones in tests. Everything that touches the
@@ -33,8 +33,8 @@ class Activities:
         )
 
     @activity.defn
-    async def list_tools(self, servers: list[str]) -> dict[str, list[ToolSchema]]:
-        return await self.tools.list_tools(servers)
+    async def list_tools(self, params: ListToolsInput) -> dict[str, list[ToolSchema]]:
+        return await self.tools.list_tools(params.servers, params.run_id, params.owner_id)
 
     @activity.defn
     async def call_model(self, params: CallModelInput) -> ModelResponse:
@@ -61,7 +61,9 @@ class Activities:
         # the activity and then fail the whole step, when the useful behaviour is to hand the
         # error to the model and let it try something else. Genuine infrastructure failures —
         # a dead MCP session — still raise from inside the registry and get retried.
-        result = await self.tools.call(server, tool, call.arguments, call.id)
+        result = await self.tools.call(
+            server, tool, call.arguments, call.id, params.run_id, params.owner_id
+        )
 
         if params.idempotency_key:
             await self.invocations.record(

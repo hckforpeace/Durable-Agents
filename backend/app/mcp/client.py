@@ -114,7 +114,11 @@ class McpToolRegistry:
         except (TimeoutError, asyncio.CancelledError, Exception):
             entry.task.cancel()
 
-    async def list_tools(self, servers: list[str]) -> dict[str, list[ToolSchema]]:
+    # owner_id and run_id are accepted and ignored: these servers are worker configuration, shared
+    # by every user, and holding one session per owner here would multiply subprocesses for nothing.
+    async def list_tools(
+        self, servers: list[str], run_id: str = "", owner_id: str = ""
+    ) -> dict[str, list[ToolSchema]]:
         out: dict[str, list[ToolSchema]] = {}
         for name in servers:
             entry = self.sessions.get(name) or await self._connect(name)
@@ -122,7 +126,13 @@ class McpToolRegistry:
         return out
 
     async def call(
-        self, server: str, tool: str, arguments: dict[str, Any], call_id: str
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        call_id: str,
+        run_id: str = "",
+        owner_id: str = "",
     ) -> ToolResult:
         entry = self.sessions.get(server) or await self._connect(server)
         try:
