@@ -1,5 +1,7 @@
-# Native postinstall scripts, refused. Both are optional deps of email-agent-mcp for credential
-# stores we never reach: the BYOK token file is the only credential path the gateway uses.
+# email-agent-mcp imports the Microsoft and Gmail providers together, so the Microsoft side's native
+# credential store has to build even though only Gmail is ever used. Skipping it does not degrade to
+# the Gmail path — the failed import is caught upstream and the whole server silently falls back to
+# demo mode, answering every tool with fake data.
 allowBuilds:
-  '@azure/msal-node-extensions': false
-  keytar: false
+  '@azure/msal-node-extensions': true
+  keytar: true

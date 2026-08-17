@@ -13,6 +13,11 @@ from app.mcp.client import ServerConfig
 # path. `mcp-servers/package.json` pins the versions; `make install` populates the bin directory.
 
 
+# Served by the gateway, not by this process, so there is no command to configure here — only the
+# name a harness selects. The worker routes it away from its own stdio registry.
+GATEWAY_SERVERS = ("gmail",)
+
+
 def default_servers(sandbox_root: Path, bin_dir: Path) -> dict[str, ServerConfig]:
     root = sandbox_root.resolve()
     root.mkdir(parents=True, exist_ok=True)
