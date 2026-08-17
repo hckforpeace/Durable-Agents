@@ -2,7 +2,7 @@ from fastapi import APIRouter
 
 from app.api.routes.deps import Owner
 from app.core.config import settings
-from app.mcp.servers import default_servers
+from app.mcp.servers import GATEWAY_SERVERS, default_servers
 
 router = APIRouter(prefix="/tool-servers", tags=["tool-servers"])
 
@@ -12,4 +12,5 @@ router = APIRouter(prefix="/tool-servers", tags=["tool-servers"])
 # required anyway, because an endpoint that skips auth is a thing to have to explain later.
 @router.get("", response_model=list[str])
 async def list_tool_servers(owner: Owner) -> list[str]:
-    return sorted(default_servers(settings.mcp_sandbox_root, settings.mcp_bin_dir))
+    local = default_servers(settings.mcp_sandbox_root, settings.mcp_bin_dir)
+    return sorted({*local, *GATEWAY_SERVERS})

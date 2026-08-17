@@ -72,4 +72,6 @@ async def test_unknown_ids_are_not_found(client):
 
 async def test_the_configured_tool_servers_are_listed(client):
     servers = (await client.get("/tool-servers")).json()
-    assert servers == ["fetch", "filesystem"]
+    # gmail has no local command to configure — it is served by the gateway — but a harness has to
+    # be able to select it, so the list is the union of both.
+    assert servers == ["fetch", "filesystem", "gmail"]
