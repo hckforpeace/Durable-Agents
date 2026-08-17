@@ -15,10 +15,18 @@ class CallModelInput:
 
 
 @dataclass
+class ListToolsInput:
+    servers: list[str]
+    run_id: str = ""
+    owner_id: str = ""
+
+
+@dataclass
 class CallToolInput:
     call: ToolCall
     run_id: str = ""
     idempotency_key: str = ""
+    owner_id: str = ""
 
 
 @dataclass
@@ -35,6 +43,9 @@ class RunInput:
     run_id: str
     spec: HarnessSpec
     params: dict[str, Any] = field(default_factory=dict)
+    # Whose run this is. Reaches the tool registry, which needs it to pick the right user's
+    # credentials — see the continue-as-new hand-over below, where dropping it would be silent.
+    owner_id: str = ""
 
     # Everything below is the hand-over for continue-as-new: the state a fresh execution needs to
     # carry on where the previous one stopped. All of it is bounded — a carry-over summary, not a

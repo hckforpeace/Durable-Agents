@@ -30,14 +30,63 @@ class _Session:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
+async def open_session(
+    params: StdioServerParameters, label: str
+) -> tuple[ClientSession, list[ToolSchema], asyncio.Task[None], asyncio.Event]:
+    """Spawn an MCP server and return its live session, its schemas, and the handles to stop it.
+
+    The supervisor task is not decoration: `stdio_client` uses anyio cancel scopes, which must be
+    entered and exited in the *same* task. Opening the connection in one function and closing it
+    in another raises "attempted to exit cancel scope in a different task". So one task opens the
+    connection, publishes the session, and then parks on `stop` until told to shut down. Using the
+    session from other tasks is fine; only the enter and the exit are pinned.
+
+    The caller owns the returned task and event: set the event, then await the task.
+    """
+    loop = asyncio.get_running_loop()
+    ready: asyncio.Future[tuple[ClientSession, list[ToolSchema]]] = loop.create_future()
+    stop = asyncio.Event()
+
+    async def supervise() -> None:
+        try:
+            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+                await session.initialize()
+                listed = await session.list_tools()
+                schemas = [
+                    ToolSchema(
+                        name=t.name,
+                        description=t.description or "",
+                        input_schema=t.input_schema or {},
+                    )
+                    for t in listed.tools
+                ]
+                log.info("mcp.connected", server=label, tools=[s.name for s in schemas])
+                ready.set_result((session, schemas))
+                await stop.wait()
+        except BaseException as exc:
+            if not ready.done():
+                ready.set_exception(exc)
+            elif not isinstance(exc, asyncio.CancelledError):
+                log.warning("mcp.server_exited", server=label, error=str(exc))
+
+    task = asyncio.create_task(supervise())
+    try:
+        session, schemas = await ready
+    except BaseException:
+        task.cancel()
+        raise
+    return session, schemas, task, stop
+
+
+def result_text(result: Any, call_id: str) -> ToolResult:
+    text = "\n".join(
+        c.text if hasattr(c, "text") else f"[{type(c).__name__}]" for c in result.content
+    )
+    return ToolResult(tool_call_id=call_id, content=text, is_error=bool(result.is_error))
+
+
 class McpToolRegistry:
     """MCP servers as stdio subprocesses, spawned once and owned by the worker.
-
-    Each server gets a dedicated supervisor task that opens the connection, publishes the session,
-    and then parks until told to stop. That structure is not decoration: `stdio_client` uses anyio
-    cancel scopes, which must be entered and exited in the *same* task. Opening in `start()` and
-    closing in `stop()` raises "attempted to exit cancel scope in a different task". Using the
-    session from other tasks is fine; only the enter and the exit are pinned.
 
     Sessions are opened eagerly, because a cold `npx` start costs hundreds of milliseconds and is
     better paid at boot than mid-run. They die with the worker, which is the known limit: a run
@@ -57,49 +106,14 @@ class McpToolRegistry:
         for name in list(self.sessions):
             await self._drop(name)
 
-    async def _run_server(
-        self,
-        name: str,
-        ready: asyncio.Future[tuple[ClientSession, list[ToolSchema]]],
-        stop: asyncio.Event,
-    ) -> None:
-        config = self.configs[name]
-        params = StdioServerParameters(command=config.command, args=config.args, env=config.env)
-        try:
-            async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-                await session.initialize()
-                listed = await session.list_tools()
-                schemas = [
-                    ToolSchema(
-                        name=t.name,
-                        description=t.description or "",
-                        input_schema=t.input_schema or {},
-                    )
-                    for t in listed.tools
-                ]
-                log.info("mcp.connected", server=name, tools=[s.name for s in schemas])
-                ready.set_result((session, schemas))
-                await stop.wait()
-        except BaseException as exc:
-            if not ready.done():
-                ready.set_exception(exc)
-            elif not isinstance(exc, asyncio.CancelledError):
-                log.warning("mcp.server_exited", server=name, error=str(exc))
-
     async def _connect(self, name: str) -> _Session:
         if name not in self.configs:
             raise ValueError(f"no mcp server configured named {name!r}")
 
-        loop = asyncio.get_running_loop()
-        ready: asyncio.Future[tuple[ClientSession, list[ToolSchema]]] = loop.create_future()
-        stop = asyncio.Event()
-        task = asyncio.create_task(self._run_server(name, ready, stop))
-        try:
-            session, schemas = await ready
-        except BaseException:
-            task.cancel()
-            raise
-
+        config = self.configs[name]
+        session, schemas, task, stop = await open_session(
+            StdioServerParameters(command=config.command, args=config.args, env=config.env), name
+        )
         entry = _Session(session=session, schemas=schemas, task=task, stop=stop)
         self.sessions[name] = entry
         return entry
@@ -114,7 +128,11 @@ class McpToolRegistry:
         except (TimeoutError, asyncio.CancelledError, Exception):
             entry.task.cancel()
 
-    async def list_tools(self, servers: list[str]) -> dict[str, list[ToolSchema]]:
+    # owner_id and run_id are accepted and ignored: these servers are worker configuration, shared
+    # by every user, and holding one session per owner here would multiply subprocesses for nothing.
+    async def list_tools(
+        self, servers: list[str], run_id: str = "", owner_id: str = ""
+    ) -> dict[str, list[ToolSchema]]:
         out: dict[str, list[ToolSchema]] = {}
         for name in servers:
             entry = self.sessions.get(name) or await self._connect(name)
@@ -122,7 +140,13 @@ class McpToolRegistry:
         return out
 
     async def call(
-        self, server: str, tool: str, arguments: dict[str, Any], call_id: str
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        call_id: str,
+        run_id: str = "",
+        owner_id: str = "",
     ) -> ToolResult:
         entry = self.sessions.get(server) or await self._connect(server)
         try:
@@ -137,7 +161,4 @@ class McpToolRegistry:
             await self._drop(server)
             raise
 
-        text = "\n".join(
-            c.text if hasattr(c, "text") else f"[{type(c).__name__}]" for c in result.content
-        )
-        return ToolResult(tool_call_id=call_id, content=text, is_error=bool(result.is_error))
+        return result_text(result, call_id)

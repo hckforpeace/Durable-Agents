@@ -12,6 +12,7 @@ with workflow.unsafe.imports_passed_through():
     from app.temporal.io import (
         CallModelInput,
         CallToolInput,
+        ListToolsInput,
         RecordEventInput,
         RunInput,
         RunOutcome,
@@ -87,7 +88,7 @@ class HarnessWorkflow:
             servers = sorted({s for step in spec.steps for s in step.tool_servers})
             available = await workflow.execute_activity_method(
                 Activities.list_tools,
-                servers,
+                ListToolsInput(servers=servers, run_id=params.run_id, owner_id=params.owner_id),
                 start_to_close_timeout=LIST_TOOLS_TIMEOUT,
                 retry_policy=RETRY,
             )
@@ -139,6 +140,7 @@ class HarnessWorkflow:
                         CallToolInput(
                             call=call,
                             run_id=params.run_id,
+                            owner_id=params.owner_id,
                             # Derived from the run, step, turn and the model's own call id, so the
                             # same logical call computes the same key on every replay and retry.
                             idempotency_key=f"{params.run_id}:{step.position}:{turns}:{call.id}",
@@ -197,6 +199,10 @@ class HarnessWorkflow:
                         run_id=params.run_id,
                         spec=spec,
                         params=params.params,
+                        # Rebuilt field by field, so anything added to RunInput and forgotten here
+                        # silently becomes its default halfway through a long run. owner_id
+                        # defaulting to "" would strand every later tool call with no credentials.
+                        owner_id=params.owner_id,
                         start_at=index + 1,
                         seq=self._seq,
                         # Carried, not dropped: a run paused at a step boundary must still be

@@ -1,0 +1,5 @@
+# Native postinstall scripts, refused. Both are optional deps of email-agent-mcp for credential
+# stores we never reach: the BYOK token file is the only credential path the gateway uses.
+allowBuilds:
+  '@azure/msal-node-extensions': false
+  keytar: false

@@ -1,4 +1,4 @@
-.PHONY: install temporal worker api frontend test lint fmt check
+.PHONY: install temporal worker api gateway frontend test lint fmt check
 
 install:
 	cd backend && uv sync
@@ -13,6 +13,9 @@ worker:
 
 api:
 	cd backend && uv run uvicorn app.main:app --reload --port 8000
+
+gateway:
+	cd backend && uv run uvicorn app.gateway.main:app --reload --port 8100
 
 frontend:
 	cd frontend && pnpm run dev
