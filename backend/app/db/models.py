@@ -31,14 +31,6 @@ class RunStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
-class StepStatus(StrEnum):
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    SKIPPED = "skipped"
-
-
 class ConnectionStatus(StrEnum):
     CONNECTED = "connected"
     BROKEN = "broken"
@@ -122,28 +114,6 @@ class Run(Base):
     created_at: Mapped[datetime] = _created_at()
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-
-    steps: Mapped[list["RunStep"]] = relationship(
-        back_populates="run",
-        cascade="all, delete-orphan",
-        order_by="RunStep.position",
-        lazy="selectin",
-    )
-
-
-class RunStep(Base):
-    __tablename__ = "run_steps"
-    __table_args__ = (UniqueConstraint("run_id", "position"),)
-
-    id: Mapped[uuid.UUID] = _uuid_pk()
-    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"), index=True)
-    position: Mapped[int] = mapped_column(Integer)
-    status: Mapped[StepStatus] = mapped_column(String(20), default=StepStatus.PENDING)
-    summary: Mapped[str | None] = mapped_column(Text, default=None)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
-
-    run: Mapped[Run] = relationship(back_populates="steps")
 
 
 class RunEvent(Base):
