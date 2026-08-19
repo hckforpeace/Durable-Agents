@@ -2,13 +2,17 @@
 
 [![CI](https://github.com/hckforpeace/Durable-Agents/actions/workflows/ci.yml/badge.svg)](https://github.com/hckforpeace/Durable-Agents/actions/workflows/ci.yml)
 
-A durable agent runtime. You write a **harness** in the UI — an ordered list of plain-English steps,
-each with its own allowed tools — and run it. Every step is a bounded agent loop inside a
-[Temporal](https://temporal.io) workflow, so a run survives crashes: kill the worker mid-flight,
-start it again, it carries on without redoing finished work.
+A durable agent runtime.
 
-Tools come from [MCP](https://modelcontextprotocol.io) servers: `filesystem` and `fetch` as worker
-subprocesses, `gmail` per user behind a gateway.
+You write a **harness** in the UI: an ordered list of plain-English steps, each with its own allowed
+tools. Every step runs as a bounded agent loop inside a [Temporal](https://temporal.io) workflow.
+That is what makes a run survive a crash. Kill the worker mid-flight, start it again, and it carries
+on without redoing finished work.
+
+Tools come from [MCP](https://modelcontextprotocol.io) servers. `filesystem` and `fetch` run as
+worker subprocesses. `gmail` runs per user, behind a gateway.
+
+![The harness list](images/harness-list.png)
 
 ## What a harness is
 
@@ -17,12 +21,28 @@ The unit you author is a **step**, not a prompt:
 | | |
 |---|---|
 | `instructions` | what this step should achieve, in plain English |
-| `tool_servers` | which MCP servers it may use — an allowlist, per step |
+| `tool_servers` | which MCP servers it may use, as a per-step allowlist |
 | `max_turns` | how many model calls it may spend before being cut off |
 
-A step ends when the model replies without asking for a tool, or runs out of turns. Only a short
-**carry-over summary** crosses into the next step, so a ten-step harness never accumulates ten
+A step ends when the model replies without asking for a tool, or when it runs out of turns. Only a
+short **carry-over summary** crosses into the next step. A ten-step harness never accumulates ten
 steps of context.
+
+![Editing a harness: two steps, each with its own tool allowlist and turn budget](images/harness-editor.png)
+
+## Watching a run
+
+Every model turn and tool call lands on a timeline.
+
+![The run list](images/run-list.png)
+
+![A run timeline, numbered by `seq`](images/run-timeline.png)
+
+A `record_event` activity writes these events to Postgres. The UI polls for anything newer than the
+highest sequence it has seen. Temporal is never in the read path.
+
+Pause and resume are Temporal **signals**, not database flags. A pause lands between turns. An
+in-flight activity still finishes, because a request to a model cannot be un-sent.
 
 ## Architecture
 
@@ -53,14 +73,14 @@ flowchart LR
     ACT -->|"record_event"| DB
 ```
 
-The dashed line is the important one. The workflow decides *what* happens next; it never does it.
-Every model call, tool call and timeline write is an **activity** — that split is the whole reason a
-run can be resumed.
+The dashed line is the important one. The workflow decides *what* happens next, and never does it
+itself. Every model call, tool call and timeline write is an **activity**. That split is the whole
+reason a run can be resumed.
 
-## How it works
+## How a run executes
 
-**Launching.** The workflow id is derived from the `runs` row (`run-<uuid>`), so a retried launch
-cannot start a second execution — Temporal rejects the duplicate id.
+**Launching.** The workflow id comes from the `runs` row (`run-<uuid>`). A retried launch cannot
+start a second execution, because Temporal rejects the duplicate id.
 
 **Running.** The workflow fetches every tool schema once, then walks the steps:
 
@@ -75,94 +95,125 @@ for each step:
     summarise -> carry-over for the next step
 ```
 
-**Watching.** A `record_event` activity writes timeline events to Postgres and the UI polls for
-anything newer than the highest sequence it has seen. Temporal is never in the read path.
-
-**Controlling.** Pause and resume are Temporal **signals**, not database flags. A pause lands between
-turns; an in-flight activity finishes, because a request to a model cannot be un-sent.
-
-**Surviving.** When a worker dies, another replays the history. Replay re-runs the workflow *code*,
-but every activity it reaches already has its result recorded, so nothing that happened happens
-again.
+**Surviving.** When a worker dies, another one replays the history. Replay re-runs the workflow
+*code*, but every activity it reaches already has its result recorded. Nothing that happened
+happens again.
 
 ## Design decisions
 
-**Determinism is a constraint, not a style.** Replay only works if the workflow makes the same
-decisions in the same order, so anything that could answer differently moves into an activity: `seq`
-is counted by the workflow rather than read from the database, pause is signal-driven state that
-`runs.status` merely mirrors, and tool schemas are fetched once and frozen, so a run resumed next
-week sees the tools it started with.
+### Determinism is a constraint, not a style
 
-**The timeline is a projection.** `record_event` upserts `(run_id, seq)`; the unique constraint makes
-a repeated write `DO NOTHING`, because a repeat is never new information. `seq` is dense, so
-`seq > <highest seen>` is both "what's new" and the guarantee nothing was missed — long after
-Temporal archives the history.
+Replay only works if the workflow makes the same decisions in the same order. Anything that could
+answer differently moves into an activity:
 
-**At-least-once, and the window that stays open.** Tool calls are keyed
-`{run_id}:{step_position}:{turn}:{model_tool_call_id}`, all derived from workflow state, so a second
-attempt computes the same key and returns the first's result. That narrows the window without closing
-it: the tool runs *before* its result is written, and closing the gap needs a transaction no MCP
-server offers. `test_a_tool_interrupted_mid_call_runs_again_which_is_at_least_once` pins the real
-behaviour.
+- `seq` is counted by the workflow, never read from the database
+- pause is signal-driven state, which `runs.status` merely mirrors
+- tool schemas are fetched once and frozen, so a run resumed next week sees the tools it started
+  with
 
-**Continue-as-new.** History eventually hits Temporal's cap, so the workflow restarts empty under the
-same id, handles and signals carrying across. Between steps — the only place state is small; mid-step
-it would be the whole transcript, precisely the unbounded thing being escaped.
+### The timeline is a projection
 
-**Two context bounds, neither of them a model call.** The carry-over is the last assistant message,
-capped at 4000 characters, mechanical so it stays deterministic inside workflow code. Within a step,
-tool results are blanked oldest-first past 200k characters — they are what explode, and they are
-replaced with a marker rather than removed, since every assistant `tool_call` must be answered by a
-message carrying its id. Both bounds are why `filesystem` matters: bulk output belongs in a file,
-with the transcript carrying only the path.
+`record_event` upserts `(run_id, seq)`. The unique constraint turns a repeated write into
+`DO NOTHING`, because a repeat is never new information.
 
-**Two classes of failure.** A tool that *fails* returns an error for the model to correct; raising
-would kill the step when the agent could try something else. A tool that *cannot be reached* raises,
-dropping the session so the next attempt respawns it.
+`seq` is dense, so `seq > <highest seen>` answers two questions at once: what is new, and the
+guarantee that nothing was missed. That holds long after Temporal archives the history.
 
-**Local MCP sessions belong to the worker.** Spawned once at boot, from binaries under
-`mcp-servers/` rather than `npx`, because stdout is the JSON-RPC transport and npm writes its install
-summary there. Which servers exist is worker configuration: a harness stores only names, so
-credentials and the sandbox root never reach the database or the browser.
+### At-least-once, and the window that stays open
 
-**Per-user mail lives behind a gateway.** Users connect Gmail by OAuth and the API stores the
-encrypted refresh token. Mailboxes cannot be a shared subprocess, so `gmail` routes to a gateway
-pooling one `email-agent-mcp` per **owner**, spawned lazily and evicted when idle. Access takes two
-layers: a service token proves the caller is a worker, then the owner is derived from the **run** —
-name a live run, get only that run's owner — so finishing a run revokes the access it implied.
-Credentials arrive as a private tmpfs `EMAIL_AGENT_MCP_HOME`, mode `0700`, one token file, no
-send-allowlist, deleted on eviction. The gateway refreshes the grant before spawning, so a dead one
-surfaces as `connection_broken` in the UI, and exposes only the read-only slice of the server's 26
-tools.
+Tool calls are keyed `{run_id}:{step_position}:{turn}:{model_tool_call_id}`. Every component comes
+from workflow state, so a second attempt computes the same key and returns the first attempt's
+result.
 
-**One model adapter, many providers.** The Gemini adapter targets its OpenAI-compatible endpoint, so
-DeepSeek, Qwen, Groq, Ollama or Mistral are a `base_url` away. Rate limits are retried inside the
-activity, since letting a 429 escape would spend one of three Temporal attempts on a two-second
-pause. Tools are exposed as `server__tool` — double underscore, since those APIs allow only
-`[a-zA-Z0-9_-]` while MCP server names may contain hyphens.
+That narrows the window without closing it. The tool runs *before* its result is written, and
+closing the gap would need a transaction no MCP server offers.
+`test_a_tool_interrupted_mid_call_runs_again_which_is_at_least_once` pins the real behaviour.
+
+### Continue-as-new
+
+History eventually hits Temporal's cap. The workflow then restarts empty under the same id, with
+handles and signals carrying across.
+
+This happens between steps, the only place where state is small. Mid-step it would be the whole
+transcript, which is precisely the unbounded thing being escaped.
+
+### Two context bounds, neither of them a model call
+
+The carry-over is the last assistant message, capped at 4000 characters. It is mechanical so that it
+stays deterministic inside workflow code.
+
+Within a step, tool results are blanked oldest-first past 200k characters. They are what explode.
+They are replaced with a marker rather than removed, because every assistant `tool_call` must be
+answered by a message carrying its id.
+
+Both bounds are why `filesystem` matters. Bulk output belongs in a file, with the transcript
+carrying only the path.
+
+### Two classes of failure
+
+A tool that *fails* returns an error for the model to correct. Raising would kill the step when the
+agent could still try something else.
+
+A tool that *cannot be reached* raises, which drops the session so the next attempt respawns it.
+
+### Local MCP sessions belong to the worker
+
+They are spawned once at boot, from binaries under `mcp-servers/` rather than `npx`. Stdout is the
+JSON-RPC transport, and npm writes its install summary there.
+
+Which servers exist is worker configuration. A harness stores only names, so credentials and the
+sandbox root never reach the database or the browser.
+
+### One model adapter, many providers
+
+The Gemini adapter targets its OpenAI-compatible endpoint, so DeepSeek, Qwen, Groq, Ollama or
+Mistral are a `base_url` away.
+
+Rate limits are retried inside the activity. Letting a 429 escape would spend one of three Temporal
+attempts on a two-second pause.
+
+Tools are exposed as `server__tool`, with a double underscore. Those APIs allow only
+`[a-zA-Z0-9_-]`, while MCP server names may contain hyphens.
+
+## Per-user mail
+
+A mailbox belongs to one person, so it cannot be a shared subprocess. Users connect Gmail by OAuth
+and the API stores the encrypted refresh token.
+
+![Connections: Gmail is connected by OAuth, per user](images/connections.png)
+
+`gmail` routes to a gateway that pools one `email-agent-mcp` per **owner**, spawned lazily and
+evicted when idle.
+
+- **Access takes two layers.** A service token proves the caller is a worker. The owner is then
+  derived from the **run**: name a live run, get only that run's owner. Finishing a run revokes the
+  access it implied.
+- **Credentials arrive as a private tmpfs** `EMAIL_AGENT_MCP_HOME`, mode `0700`, holding one token
+  file and no send-allowlist. It is deleted on eviction.
+- **The grant is refreshed before spawning.** A dead connection surfaces as `connection_broken` in
+  the UI.
+- **Only the read-only slice** of the server's 26 tools is exposed.
 
 ## Known limits
 
 - **The idempotency window is real.** A crash between a tool running and its result being recorded
   repeats the side effect.
-- **The filesystem sandbox is shared by every run on a worker** — two runs writing `report.md`
+- **The filesystem sandbox is shared by every run on a worker.** Two runs writing `report.md`
   clobber each other. Mailboxes, unlike files, are per owner.
-- **MCP sessions die with their process.** A resumed run gets fresh ones, safe only because these
-  servers are stateless per call.
+- **MCP sessions die with their process.** A resumed run gets fresh ones. That is safe only because
+  these servers are stateless per call.
 - **The 200k bound is a mitigation.** Only tool results are eligible, and truncation emits no
   timeline event, so a long step can quietly lose context.
 - **The timeline is polled, not streamed.**
 - **`max_turns` is the only cost ceiling.** No token budget, no spend cap, no run timeout.
-- **One task queue, one worker pool.** Requests are authenticated and rows owner-scoped, but there is
-  no execution isolation between tenants.
+- **One task queue, one worker pool.** Requests are authenticated and rows are owner-scoped, but
+  there is no execution isolation between tenants.
 
-## Requirements
+## Getting started
 
-Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+ with [pnpm](https://pnpm.io),
-PostgreSQL 18, and the [Temporal CLI](https://docs.temporal.io/cli). Supabase and Google OAuth
-credentials go in `backend/.env`.
-
-## Running it
+Requirements: Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+ with
+[pnpm](https://pnpm.io), PostgreSQL 18, and the [Temporal CLI](https://docs.temporal.io/cli).
+Supabase and Google OAuth credentials go in `backend/.env`.
 
 ```
 make install                     # backend and frontend dependencies
@@ -180,7 +231,7 @@ make gateway                     # MCP gateway on :8100
 make frontend                    # Vite on :5173
 ```
 
-Everything runs natively — no containers needed for development.
+Everything runs natively. No containers are needed for development.
 
 ```
 make check                       # lint and unit tests

@@ -3,6 +3,10 @@ from datetime import timedelta
 from temporalio import workflow
 from temporalio.common import RetryPolicy
 
+# Temporal re-imports and instruments every module a workflow touches, so accidental use of the
+# clock, randomness or I/O fails loudly during replay. This block opts these imports out of that:
+# they are pure data types, pure functions and activity stubs, so they are safe to import once
+# normally. Anything non-deterministic must be imported inside an activity instead.
 with workflow.unsafe.imports_passed_through():
     from app.domain.tools import select_tools
     from app.domain.transcript import Transcript
