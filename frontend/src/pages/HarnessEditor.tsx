@@ -125,8 +125,8 @@ export default function HarnessEditor() {
           value={name}
           onChange={(event) => setName(event.target.value)}
         />
-        <input
-          className={field}
+        <textarea
+          className={`${field} min-h-16 resize-y`}
           placeholder="Description (optional)"
           value={description}
           onChange={(event) => setDescription(event.target.value)}
