@@ -213,12 +213,42 @@ evicted when idle.
 
 Requirements: Python 3.12 (via [uv](https://docs.astral.sh/uv/)), Node 20+ with
 [pnpm](https://pnpm.io), PostgreSQL 18, and the [Temporal CLI](https://docs.temporal.io/cli).
-Supabase and Google OAuth credentials go in `backend/.env`.
+
+**Databases.** A `durable` role owning a dev and a test database:
 
 ```
-make install                     # backend and frontend dependencies
-make test-db                     # create the test database
+createuser -s durable
+createdb -O durable durable_agents_dev
+make test-db                     # the test database
+```
+
+**Configuration.** Both files are copied from an example and then filled in:
+
+```
 cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+```
+
+`backend/.env` needs, beyond the defaults that already work locally:
+
+| | |
+|---|---|
+| `SUPABASE_URL` | the project URL; tokens are verified against its published JWKS |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth client for the Gmail connection |
+| `GEMINI_API_KEY` | without it there are no model calls |
+| `TOKEN_ENCRYPTION_KEYS` | Fernet key; generate one with the command in the example file |
+| `GATEWAY_SERVICE_TOKEN` | any random string, shared by the worker and the gateway |
+
+`frontend/.env` needs the same Supabase project URL and its publishable key.
+
+`GATEWAY_MCP_HOME_ROOT` defaults to `/dev/shm/durable-agents`. On a machine without `/dev/shm` —
+macOS — point it at any directory the gateway can create private, `0700` subdirectories in.
+
+**Install and migrate:**
+
+```
+make install                     # backend, frontend and MCP server dependencies
+make migrate                     # apply the schema to durable_agents_dev
 ```
 
 Then one process per terminal:
@@ -234,6 +264,6 @@ make frontend                    # Vite on :5173
 Everything runs natively. No containers are needed for development.
 
 ```
-make check                       # lint and unit tests
+make check                       # lint and unit tests (needs the test database)
 make test-int                    # integration tests (needs Temporal and Postgres)
 ```
