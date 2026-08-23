@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowBigLeft } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { api, type RunEvent } from '../api'
 import { Failed, Loading, Panel, StatusBadge } from '../ui'
 
@@ -45,7 +46,7 @@ function describe(event: RunEvent): { label: string; detail?: string } {
 }
 
 export default function RunTimeline() {
-  const { runId } = useParams()
+  const { runId, harnessId } = useParams()
   const id = runId!
   const queryClient = useQueryClient()
 
@@ -95,6 +96,15 @@ export default function RunTimeline() {
     <section className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
+          {harnessId && (
+            <Link
+              to={`/harnesses/${harnessId}`}
+              aria-label="Back to the harness's runs"
+              className="text-neutral-500 hover:text-neutral-200"
+            >
+              <ArrowBigLeft size={18} />
+            </Link>
+          )}
           <h1 className="font-mono text-sm text-neutral-400">{run.data.workflow_id}</h1>
           <StatusBadge status={run.data.status} />
         </div>
