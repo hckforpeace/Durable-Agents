@@ -107,3 +107,23 @@ async def test_launching_against_an_unknown_harness_is_not_found(client):
     app.dependency_overrides[get_client] = lambda: DeadTemporal()
     missing = "00000000-0000-0000-0000-000000000000"
     assert (await client.post(f"/harnesses/{missing}/runs", json={"params": {}})).status_code == 404
+
+
+async def test_a_harness_lists_only_its_own_runs(client):
+    app.dependency_overrides[get_client] = lambda: DeadTemporal()
+    one = (await client.post("/harnesses", json=HARNESS)).json()
+    two = (await client.post("/harnesses", json={**HARNESS, "name": "another"})).json()
+
+    await client.post(f"/harnesses/{one['id']}/runs", json={"params": {}})
+    await client.post(f"/harnesses/{one['id']}/runs", json={"params": {}})
+    await client.post(f"/harnesses/{two['id']}/runs", json={"params": {}})
+
+    runs = (await client.get(f"/harnesses/{one['id']}/runs")).json()
+    assert len(runs) == 2
+    assert {r["harness_id"] for r in runs} == {one["id"]}
+    assert len((await client.get("/runs")).json()) == 3
+
+
+async def test_listing_runs_of_an_unknown_harness_is_not_found(client):
+    missing = "00000000-0000-0000-0000-000000000000"
+    assert (await client.get(f"/harnesses/{missing}/runs")).status_code == 404

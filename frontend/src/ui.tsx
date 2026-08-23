@@ -36,6 +36,27 @@ export function Failed({ error }: { error: unknown }) {
   )
 }
 
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['second', 60],
+  ['minute', 60],
+  ['hour', 24],
+  ['day', 7],
+  ['week', 4.35],
+  ['month', 12],
+  ['year', Infinity],
+]
+
+const relative = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+
+export function timeAgo(iso: string) {
+  let amount = (Date.parse(iso) - Date.now()) / 1000
+  for (const [unit, span] of UNITS) {
+    if (Math.abs(amount) < span) return relative.format(Math.round(amount), unit)
+    amount /= span
+  }
+  return iso
+}
+
 const statusColours: Record<RunStatus, string> = {
   pending: 'bg-neutral-800 text-neutral-300',
   running: 'bg-sky-950 text-sky-300',

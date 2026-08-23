@@ -107,6 +107,20 @@ async def list_runs(session: AsyncSession, owner_id: uuid.UUID) -> list[RunOut]:
     return [RunOut.model_validate(r) for r in rows.scalars()]
 
 
+async def list_harness_runs(
+    session: AsyncSession, owner_id: uuid.UUID, harness_id: uuid.UUID
+) -> list[RunOut]:
+    # load_harness for the 404: an unknown harness and someone else's harness must not be
+    # distinguishable from an empty run list.
+    await load_harness(session, owner_id, harness_id)
+    rows = await session.execute(
+        select(Run)
+        .where(Run.owner_id == owner_id, Run.harness_id == harness_id)
+        .order_by(Run.created_at.desc())
+    )
+    return [RunOut.model_validate(r) for r in rows.scalars()]
+
+
 # The UI polls this with the highest seq it has seen. Because seq is dense and assigned by the
 # workflow, `> after` is both the "what is new" query and the guarantee that nothing is missed:
 # a client that sleeps through fifty events still resumes exactly where it left off.

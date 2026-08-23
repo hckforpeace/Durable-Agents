@@ -14,7 +14,7 @@ export default function Harnesses() {
   // response lands, so anywhere else would be showing the user a stale page.
   const launch = useMutation({
     mutationFn: (harnessId: string) => api.launchRun(harnessId),
-    onSuccess: (run) => navigate(`/runs/${run.id}`),
+    onSuccess: (run, harnessId) => navigate(`/harnesses/${harnessId}/runs/${run.id}`),
   })
 
   if (isPending) return <Loading />

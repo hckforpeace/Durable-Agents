@@ -130,6 +130,8 @@ export const api = {
   disconnectGmail: () => request('/connections/gmail', z.undefined(), { method: 'DELETE' }),
 
   listRuns: () => request('/runs', z.array(runSchema)),
+  listHarnessRuns: (harnessId: string) =>
+    request(`/harnesses/${harnessId}/runs`, z.array(runSchema)),
   getRun: (id: string) => request(`/runs/${id}`, runSchema),
   launchRun: (harnessId: string, params: Record<string, unknown> = {}) =>
     request(`/harnesses/${harnessId}/runs`, runSchema, {

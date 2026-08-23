@@ -57,7 +57,7 @@ export default function HarnessEditor() {
       editing ? api.updateHarness(harnessId!, body) : api.createHarness(body),
     onSuccess: async (harness) => {
       await queryClient.invalidateQueries({ queryKey: ['harnesses'] })
-      navigate(`/harnesses/${harness.id}`)
+      navigate(`/harnesses/${harness.id}/edit`)
     },
   })
 
