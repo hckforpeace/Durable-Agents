@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowBigLeft } from 'lucide-react'
+import { ArrowBigLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { api, type RunEvent } from '../api'
@@ -53,7 +53,15 @@ export default function RunTimeline() {
   // Events accumulate here rather than being refetched. The cursor is a ref so that advancing it
   // does not re-render or re-key the query: each poll asks only for what arrived since.
   const [events, setEvents] = useState<RunEvent[]>([])
+  const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const cursor = useRef(0)
+
+  const toggle = (seq: number) =>
+    setExpanded((current) => {
+      const next = new Set(current)
+      if (!next.delete(seq)) next.add(seq)
+      return next
+    })
 
   const run = useQuery({
     queryKey: ['run', id],
@@ -144,17 +152,42 @@ export default function RunTimeline() {
           <ol className="divide-y divide-neutral-800">
             {events.map((event) => {
               const { label, detail } = describe(event)
+              const open = expanded.has(event.seq)
               return (
-                <li key={event.seq} className="flex gap-4 px-4 py-3">
-                  <span className="w-8 shrink-0 font-mono text-xs text-neutral-600">
-                    {event.seq}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-sm text-neutral-200">{label}</p>
-                    {detail && (
-                      <p className="mt-0.5 truncate text-sm text-neutral-500">{detail}</p>
-                    )}
-                  </div>
+                <li key={event.seq}>
+                  <button
+                    type="button"
+                    aria-expanded={open}
+                    onClick={() => toggle(event.seq)}
+                    className="flex w-full gap-4 px-4 py-3 text-left hover:bg-neutral-900"
+                  >
+                    <span className="w-8 shrink-0 font-mono text-xs text-neutral-600">
+                      {event.seq}
+                    </span>
+                    <ChevronRight
+                      size={14}
+                      className={`mt-0.5 shrink-0 text-neutral-600 transition-transform ${open ? 'rotate-90' : ''}`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm text-neutral-200">{label}</p>
+                      {detail && (
+                        <p
+                          className={
+                            open
+                              ? 'mt-0.5 whitespace-pre-wrap break-words text-sm text-neutral-400'
+                              : 'mt-0.5 truncate text-sm text-neutral-500'
+                          }
+                        >
+                          {detail}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                  {open && (
+                    <pre className="mx-4 mb-3 max-h-96 overflow-auto rounded-md bg-neutral-950 p-3 font-mono text-xs text-neutral-400">
+                      {JSON.stringify(event.payload, null, 2)}
+                    </pre>
+                  )}
                 </li>
               )
             })}
