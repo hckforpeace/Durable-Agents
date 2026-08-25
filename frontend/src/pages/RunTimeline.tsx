@@ -76,8 +76,15 @@ export default function RunTimeline() {
     queryFn: async () => {
       const batch = await api.listRunEvents(id, cursor.current)
       if (batch.length > 0) {
-        cursor.current = batch[batch.length - 1].seq
-        setEvents((current) => [...current, ...batch])
+        // Two fetches can be in flight with the same cursor: refetch() cancels the observer but
+        // not the request already running, so the run-finished batch can arrive twice. The cursor
+        // only ever moves forward and the append drops seqs already held.
+        cursor.current = Math.max(cursor.current, batch[batch.length - 1].seq)
+        setEvents((current) => {
+          const seen = new Set(current.map((e) => e.seq))
+          const fresh = batch.filter((e) => !seen.has(e.seq))
+          return fresh.length > 0 ? [...current, ...fresh] : current
+        })
       }
       return batch
     },
