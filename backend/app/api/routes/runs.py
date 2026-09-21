@@ -26,9 +26,7 @@ async def launch_run(
 
 
 @launcher.get("/{harness_id}/runs", response_model=list[RunOut])
-async def list_harness_runs(
-    harness_id: uuid.UUID, session: Session, owner: Owner
-) -> list[RunOut]:
+async def list_harness_runs(harness_id: uuid.UUID, session: Session, owner: Owner) -> list[RunOut]:
     return await usecases.list_harness_runs(session, owner, harness_id)
 
 
