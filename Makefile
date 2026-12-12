@@ -1,4 +1,4 @@
-.PHONY: install temporal worker api gateway frontend test lint fmt check
+.PHONY: install temporal worker api gateway frontend test lint fmt check docker-up docker-down docker-logs
 
 install:
 	cd backend && uv sync
@@ -46,3 +46,16 @@ fmt:
 	cd backend && uv run ruff format . && uv run ruff check --fix .
 
 check: lint test
+
+# --env-file feeds compose's own interpolation, which is where the VITE_ build args come from. It
+# is on every target, not just the build: the two args are declared required, so any compose
+# command that parses this file without it aborts. The backend services read backend/.env at
+# runtime, which is a separate mechanism.
+docker-up:
+	docker compose --env-file frontend/.env up -d --build
+
+docker-down:
+	docker compose --env-file frontend/.env down
+
+docker-logs:
+	docker compose --env-file frontend/.env logs -f

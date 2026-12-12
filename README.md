@@ -261,9 +261,74 @@ make gateway                     # MCP gateway on :8100
 make frontend                    # Vite on :5173
 ```
 
-Everything runs natively. No containers are needed for development.
+Everything runs natively. No containers are needed for development — see **Running in Docker** below
+for the whole stack in one command.
 
 ```
 make check                       # lint and unit tests (needs the test database)
 make test-int                    # integration tests (needs Temporal and Postgres)
 ```
+
+## Running in Docker
+
+Four images, seven services. Requires Docker with the Compose v2 plugin.
+
+```
+cp backend/.env.example backend/.env       # the same two files as above
+cp frontend/.env.example frontend/.env
+make docker-up                             # build and start
+make docker-logs
+make docker-down
+```
+
+| | | |
+|---|---|---|
+| `postgres` | the database | `5433` |
+| `temporal` | `server start-dev`, sqlite on a volume | `7233`, UI on `8233` |
+| `migrate` | `alembic upgrade head`, then exits | |
+| `api` | FastAPI | `8000` |
+| `gateway` | the MCP gateway | internal only |
+| `worker` | workflows, activities and the local MCP servers | |
+| `frontend` | the built SPA behind nginx | `5173` |
+
+The frontend is at **http://localhost:5173**, the Temporal UI at **http://localhost:8233**.
+
+`api`, `gateway` and `worker` are one image with three commands. `migrate` runs once and the other
+three wait for it to have *succeeded*, so nothing starts against a missing table.
+
+The ports mirror the native stack on purpose: `8000` keeps the registered Google redirect URI
+valid, and `5173` keeps `FRONTEND_URL` and the API's CORS origin valid. Postgres is the exception at
+`5433`, since the host usually has its own on `5432`. Stop the native processes before bringing this
+up.
+
+nginx proxies `/api` to the API container, the same rewrite the Vite dev server does, so the browser
+stays on one origin and CORS never enters the picture.
+
+Secrets are read from `backend/.env` at runtime — the same file the native stack uses, not a copy.
+Only the addresses that differ inside the network are overridden in `docker-compose.yml`. The two
+`VITE_` values are different: Vite inlines them into the bundle, so they are **build** arguments,
+which is why every `make docker-*` target passes `--env-file frontend/.env`.
+
+`./sandbox` is bind-mounted into the worker, and the image runs as uid 1000 so that directory stays
+writable without a chown.
+
+### On a remote host
+
+Every port is published on `127.0.0.1`, because a published port bypasses the host firewall —
+Docker filters in `FORWARD`, not `INPUT`. To reach the stack from another machine, drop the prefix
+in a `docker-compose.override.yml`:
+
+```yaml
+services:
+  frontend:
+    ports: ["5173:80"]
+  api:
+    ports: ["8000:8000"]
+```
+
+Three things then have to change, because OAuth bounces through the browser:
+
+- `FRONTEND_URL` and `GOOGLE_REDIRECT_URI` in `backend/.env` must name the server, not `localhost`
+- the new redirect URI has to be registered on the Google OAuth client, byte for byte
+- `make docker-up` again — the `VITE_` values are baked in, so a changed Supabase project needs a
+  rebuild, not a restart
