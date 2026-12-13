@@ -42,29 +42,35 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates libsecret-1-0 \
     && rm -rf /var/lib/apt/lists/*
 
+# uid 1000 so the bind-mounted sandbox stays writable without a chown dance on the host. The user
+# exists before the first COPY on purpose: nothing below may chown a tree after copying it, because
+# overlayfs answers a changed owner by copying every file up into a new layer — on mcp-servers that
+# is tens of thousands of files rewritten, and then shipped twice in the image.
+RUN useradd --uid 1000 --create-home app
+
 # Node itself, not a Debian one: the native addons in the mcp stage were compiled against this
 # ABI and are copied rather than rebuilt.
 COPY --from=mcp /usr/local/bin/node /usr/local/bin/node
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 COPY --from=python-deps /opt/venv /opt/venv
-COPY --from=mcp /mcp-servers /app/mcp-servers
+COPY --from=mcp --chown=app:app /mcp-servers /app/mcp-servers
 
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
+    HOME=/home/app \
     UV_CACHE_DIR=/opt/uv-cache
+
+RUN install -d -o app -g app /opt/uv-cache /app/sandbox
+
+USER app
 
 # mcp-server-fetch runs through uvx, and the worker connects to every local server eagerly at boot:
 # a cold resolve there is a dead worker, so the wheels are in the image cache before it starts.
+# Installed as app so the cache comes out app-owned rather than needing a chown after the fact.
 RUN uv tool install --with 'mcp<2' mcp-server-fetch
-
-# uid 1000 so the bind-mounted sandbox stays writable without a chown dance on the host.
-RUN useradd --uid 1000 --create-home app \
-    && mkdir -p /app/sandbox \
-    && chown -R app:app /app /opt/uv-cache
 
 COPY --chown=app:app backend /app/backend
 
-USER app
 WORKDIR /app/backend
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
