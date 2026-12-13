@@ -1,0 +1,140 @@
+# The whole stack, mirroring the native dev ports so nothing else has to change: the API stays on
+# 8000 (the registered Google redirect URI) and the frontend on 5173 (FRONTEND_URL and the API's
+# CORS origin). Stop the native uvicorn, worker and `temporal server start-dev` before bringing
+# this up. Postgres is the exception — it publishes 5433, since the host usually has its own
+# running on 5432. Every mapping binds 127.0.0.1 by default, because a published port bypasses the
+# host firewall — Docker filters in FORWARD, not INPUT — and 0.0.0.0 would hand the stack to
+# whatever network the machine is on. Override it per deployment with BIND_ADDR, rather than
+# restating the ports in an override file: compose merges port lists by entry, so the two bindings
+# would both survive and then collide.
+#
+# Secrets come from backend/.env, the same file the native stack reads; only the addresses that
+# differ inside the network are overridden below. The two VITE_ build args are interpolated from
+# frontend/.env, which is what `make docker-up` passes with --env-file.
+
+name: durable-agents
+
+x-backend-build: &backend-build
+  context: .
+  dockerfile: backend/Dockerfile
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+asyncpg://durable:changeme@postgres:5432/durable_agents_dev
+  TEMPORAL_ADDRESS: temporal:7233
+  GATEWAY_URL: http://gateway:8100
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: durable
+      POSTGRES_PASSWORD: changeme
+      POSTGRES_DB: durable_agents_dev
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:5433:5432"
+    volumes:
+      # postgres 18 keeps its cluster in a major-version subdirectory, so the mount goes one level
+      # up: at /var/lib/postgresql/data the image refuses to start, and pg_upgrade would later
+      # straddle a mount boundary.
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U durable -d durable_agents_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  temporal:
+    image: temporalio/temporal:latest
+    # The same dev server as `make temporal`, but with its sqlite file on a volume: the default is
+    # in-memory, and restarting the container would take every running workflow's history with it.
+    command: server start-dev --ip 0.0.0.0 --ui-ip 0.0.0.0 --db-filename /home/temporal/temporal.db
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:7233:7233"
+      - "${BIND_ADDR:-127.0.0.1}:8233:8233"
+    volumes:
+      # The image runs as uid 1000, and a named volume on a path the image does not have comes out
+      # root-owned — the dev server then cannot create its sqlite file. /home/temporal exists and
+      # belongs to that user, so the volume inherits its ownership.
+      - temporal:/home/temporal
+    healthcheck:
+      test: ["CMD", "temporal", "operator", "cluster", "health", "--address", "127.0.0.1:7233"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build: *backend-build
+    image: durable-agents-backend
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - backend/.env
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: *backend-build
+    image: durable-agents-backend
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file:
+      - backend/.env
+    environment: *backend-env
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  gateway:
+    build: *backend-build
+    image: durable-agents-backend
+    command: ["uvicorn", "app.gateway.main:app", "--host", "0.0.0.0", "--port", "8100"]
+    env_file:
+      - backend/.env
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  worker:
+    build: *backend-build
+    image: durable-agents-backend
+    command: ["python", "-m", "app.temporal.worker"]
+    env_file:
+      - backend/.env
+    environment: *backend-env
+    volumes:
+      - ./sandbox:/app/sandbox
+    depends_on:
+      temporal:
+        condition: service_healthy
+      gateway:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:?set in frontend/.env}
+        VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:?set in frontend/.env}
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:5173:80"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  temporal:

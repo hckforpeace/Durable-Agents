@@ -32,3 +32,6 @@ deck/
 .vscode/
 .idea/
 .DS_Store
+
+# A host-local compose overlay, if one is ever wanted; the TrueNAS one is tracked.
+docker-compose.override.yml
