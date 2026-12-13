@@ -55,9 +55,14 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
 COPY --from=python-deps /opt/venv /opt/venv
 COPY --from=mcp --chown=app:app /mcp-servers /app/mcp-servers
 
+# UV_LINK_MODE=copy: uv reflinks out of its cache by default, and ZFS block cloning fails
+# the ioctl with EAGAIN while the source blocks are still dirty — uv neither retries nor
+# falls back, so a build or a runtime uvx on a ZFS host dies. Set as ENV, not just for the
+# install below, because the worker resolves servers through uvx at boot.
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     HOME=/home/app \
+    UV_LINK_MODE=copy \
     UV_CACHE_DIR=/opt/uv-cache
 
 RUN install -d -o app -g app /opt/uv-cache /app/sandbox
