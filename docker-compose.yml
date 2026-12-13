@@ -2,9 +2,11 @@
 # 8000 (the registered Google redirect URI) and the frontend on 5173 (FRONTEND_URL and the API's
 # CORS origin). Stop the native uvicorn, worker and `temporal server start-dev` before bringing
 # this up. Postgres is the exception — it publishes 5433, since the host usually has its own
-# running on 5432. Every mapping binds 127.0.0.1 on purpose: a published port bypasses the host
-# firewall, since Docker filters in FORWARD and not INPUT, and 0.0.0.0 would hand the stack to
-# whatever network the laptop is on.
+# running on 5432. Every mapping binds 127.0.0.1 by default, because a published port bypasses the
+# host firewall — Docker filters in FORWARD, not INPUT — and 0.0.0.0 would hand the stack to
+# whatever network the machine is on. Override it per deployment with BIND_ADDR, rather than
+# restating the ports in an override file: compose merges port lists by entry, so the two bindings
+# would both survive and then collide.
 #
 # Secrets come from backend/.env, the same file the native stack reads; only the addresses that
 # differ inside the network are overridden below. The two VITE_ build args are interpolated from
@@ -29,7 +31,7 @@ services:
       POSTGRES_PASSWORD: changeme
       POSTGRES_DB: durable_agents_dev
     ports:
-      - "127.0.0.1:5433:5432"
+      - "${BIND_ADDR:-127.0.0.1}:5433:5432"
     volumes:
       # postgres 18 keeps its cluster in a major-version subdirectory, so the mount goes one level
       # up: at /var/lib/postgresql/data the image refuses to start, and pg_upgrade would later
@@ -47,8 +49,8 @@ services:
     # in-memory, and restarting the container would take every running workflow's history with it.
     command: server start-dev --ip 0.0.0.0 --ui-ip 0.0.0.0 --db-filename /home/temporal/temporal.db
     ports:
-      - "127.0.0.1:7233:7233"
-      - "127.0.0.1:8233:8233"
+      - "${BIND_ADDR:-127.0.0.1}:7233:7233"
+      - "${BIND_ADDR:-127.0.0.1}:8233:8233"
     volumes:
       # The image runs as uid 1000, and a named volume on a path the image does not have comes out
       # root-owned — the dev server then cannot create its sqlite file. /home/temporal exists and
@@ -79,7 +81,7 @@ services:
       - backend/.env
     environment: *backend-env
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${BIND_ADDR:-127.0.0.1}:8000:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -129,7 +131,7 @@ services:
         VITE_SUPABASE_URL: ${VITE_SUPABASE_URL:?set in frontend/.env}
         VITE_SUPABASE_PUBLISHABLE_KEY: ${VITE_SUPABASE_PUBLISHABLE_KEY:?set in frontend/.env}
     ports:
-      - "127.0.0.1:5173:80"
+      - "${BIND_ADDR:-127.0.0.1}:5173:80"
     depends_on:
       - api
 

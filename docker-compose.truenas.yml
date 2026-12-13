@@ -1,0 +1,24 @@
+# Deployment overlay for the TrueNAS box: the three stateful paths move from docker-managed volumes
+# onto ZFS datasets, so they can be snapshotted and replicated like anything else on the pool.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.truenas.yml --env-file frontend/.env up -d
+#
+# or, on that host only, symlink it so plain `make docker-up` picks it up:
+#
+#   ln -s docker-compose.truenas.yml docker-compose.override.yml
+#
+# Published ports are not restated here — set BIND_ADDR=0.0.0.0 instead. Each directory has to be
+# owned by the uid its container runs as: 70 for postgres, 1000 for the other two. A bind mount,
+# unlike a named volume, does not inherit ownership from the image.
+services:
+  postgres:
+    volumes:
+      - /mnt/tank/apps/durable-agents/pgdata:/var/lib/postgresql
+
+  temporal:
+    volumes:
+      - /mnt/tank/apps/durable-agents/temporal:/home/temporal
+
+  worker:
+    volumes:
+      - /mnt/tank/apps/durable-agents/sandbox:/app/sandbox
